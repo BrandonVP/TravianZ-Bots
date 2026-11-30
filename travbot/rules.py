@@ -148,6 +148,34 @@ def building_candidates(state, plan):
     return out
 
 
+def settle_candidate(state, plan, village_count):
+    """The next Residence step while the account still needs a village to settle from (2026-11-30).
+
+    Founding a village needs Residence 10. Until 30 Nov the Residence was one building target among many: the
+    bot always saved for the next resource field first and skipped anything that would delay it, and the
+    Residence costs mostly wood, the scarcest resource. On day 7 of the world every bot still had one village
+    and Residence 0-4 while every advisor plan put it first. This candidate goes in front of fields and other
+    buildings (and is what the village saves up for) in the village that settles. None when expansion is off,
+    the account has its villages, or a Palace stands (the game allows only one of the two)."""
+    exp = plan["expansion"]
+    if not exp["enabled"] or village_count >= exp["max_villages"]:
+        return None
+    if find_slot(state, "Palace") is not None:
+        return None
+    buildings = effective_buildings(state)
+    have = [(slot, b["level"]) for slot, b in buildings.items() if b["name"] == "Residence"]
+    if have:
+        slot, lvl = max(have, key=lambda x: x[1])
+        if lvl >= 10:
+            return None
+        return {"action": "upgrade", "slot": slot, "name": "Residence",
+                "reason": f"settling first: Residence {lvl + 1} of 10"}
+    slot = _free_slot("Residence", buildings)
+    if slot is None:
+        return None
+    return {"action": "construct", "slot": slot, "name": "Residence", "reason": "settling first: Residence 1 of 10"}
+
+
 def total_production(state):
     return sum(max(state["resources"][k]["prod"], 0) for k in ("wood", "clay", "iron", "crop"))
 

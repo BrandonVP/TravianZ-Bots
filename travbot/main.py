@@ -167,9 +167,17 @@ class Bot:
             return self.client.inspect_upgrade(cand["slot"])
         return self.client.inspect_construct(cand["slot"], cand["name"]) or {"href": None, "cost": None}
 
-    def _reservation(self, state, plan):
+    def _reservation(self, state, plan, first=None):
         """Pick the item to save up for: the top field or building candidate that is
-        affordable within save_up_hours but not yet. Returns dict or None."""
+        affordable within save_up_hours but not yet. Returns dict or None.
+        `first` (the settling Residence, rules.settle_candidate) wins whenever the game shows its cost and it is
+        not affordable yet or waits for a free builder: the village saves for it however long that takes."""
+        if first:
+            info = self._inspect(first)
+            if not info.get("href") and info.get("cost"):
+                eta = rules.seconds_until_affordable(info["cost"], rules.stock(state))
+                if eta < float("inf"):
+                    return {"name": first["name"], "slot": first["slot"], "cost": info["cost"], "eta": eta}
         horizon = plan["save_up_hours"] * 3600
         best = None
         for pick in (rules.field_candidates, rules.building_candidates):
@@ -183,6 +191,12 @@ class Bot:
             if 0 < eta <= horizon and (best is None or eta < best["eta"]):
                 best = {"name": cands[0]["name"], "slot": cands[0]["slot"], "cost": info["cost"], "eta": eta}
         return best
+
+    def _settle(self, state, plan, capital, village_count):
+        """The settling Residence candidate (rules.settle_candidate): the capital only, after the opening."""
+        if not capital or self.phase == "opening":
+            return None
+        return rules.settle_candidate(state, plan, village_count)
 
     def _defend(self, state, plan, reserved, actions):
         """Train basic defenders up to the plan's target (more aggressively under attack)."""
@@ -293,7 +307,7 @@ class Bot:
                         "time": int(time.time())})
         return True
 
-    def _npc(self, vid, state, plan, actions, capital):
+    def _npc(self, vid, state, plan, actions, capital, first=None):
         """NPC trade when the next field or building waits long on one resource while the village holds enough in
         total (250 gold, Marketplace). Returns True if a trade went through."""
         g = plan["gold"]
@@ -304,7 +318,8 @@ class Bot:
             return False
         if gold["amount"] - rules.NPC_PRICE < self._gold_keep(state, plan, capital):
             return False
-        cands = rules.field_candidates(state, plan) or rules.building_candidates(state, plan)
+        cands = ([first] if first else []) or rules.field_candidates(state, plan) \
+            or rules.building_candidates(state, plan)
         if not cands:
             return False
         info = self._inspect(cands[0])
@@ -661,12 +676,14 @@ class Bot:
             except (requests.RequestException, GameError, ValueError, KeyError) as e:
                 log.warning("[%s] production bonus failed: %s", self.vname, e)
         try:
-            if self._npc(vid, state, plan, actions, capital) and not self.dry_run:
+            if self._npc(vid, state, plan, actions, capital, self._settle(state, plan, capital, village_count)) \
+                    and not self.dry_run:
                 state = self.client.village()
         except (requests.RequestException, GameError, ValueError, KeyError) as e:
             log.warning("[%s] NPC trade failed: %s", self.vname, e)
 
-        reserved = self._reservation(state, plan)
+        first = self._settle(state, plan, capital, village_count)
+        reserved = self._reservation(state, plan, first)
         if reserved:
             waits.append(reserved["eta"])
 
@@ -683,6 +700,15 @@ class Bot:
         # spare gold finishes long jobs first, so their build slot can take a new order right away
         if self._spend_gold(vid, state, plan, actions, capital) and not self.dry_run:
             state = self.client.village()
+
+        # the settling Residence goes before fields and other buildings
+        first = self._settle(state, plan, capital, village_count)
+        if first and len(actions) < self.max_actions:
+            info = self._inspect(first)
+            if info.get("href"):
+                self._act(first, info["href"], actions, label)
+                if not self.dry_run:
+                    state = self.client.village()
 
         for pick in (rules.field_candidates, rules.building_candidates):
             while len(actions) < self.max_actions:
