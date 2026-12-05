@@ -351,13 +351,34 @@ def parse_map_center(html):
 
 
 def parse_tile(html):
-    """karte.php?d=..&c=.. tile view: {"free": bool, "fields": [wood, clay, iron, crop] or None}."""
+    """karte.php?d=..&c=.. tile view: {"free": bool, "fields": [wood, clay, iron, crop] or None, "gold_mines": n}.
+
+    A free valley shows a "Land distribution" table: one row per resource (icon img.r1..r4) and, since
+    2026-11-05, an extra Gold Mine row on valleys that have them. Rows are read by their icon, not by count.
+    """
     soup = _soup(html)
     dist = soup.find("table", id="distribution")
     if dist is None:
-        return {"free": False, "fields": None}
-    vals = [int(td.get_text(strip=True)) for td in dist.select("td.val")]
-    return {"free": len(vals) == 4, "fields": vals if len(vals) == 4 else None}
+        return {"free": False, "fields": None, "gold_mines": 0}
+    fields, gold = {}, 0
+    for tr in dist.select("tbody tr"):
+        val = tr.select_one("td.val")
+        if val is None:
+            continue
+        try:
+            n = int(val.get_text(strip=True))
+        except ValueError:
+            continue
+        img = tr.select_one("td.ico img")
+        cls = " ".join(img.get("class", [])) if img else ""
+        m = re.search(r"\br([1-4])\b", cls)
+        if m:
+            fields[int(m.group(1))] = n
+        elif "gold" in tr.get_text(" ", strip=True).lower() or tr.select_one("svg.tz-coin-sm"):
+            gold = n
+    if len(fields) != 4:
+        return {"free": False, "fields": None, "gold_mines": 0}
+    return {"free": True, "fields": [fields[i] for i in (1, 2, 3, 4)], "gold_mines": gold}
 
 
 def parse_culture_points(html):
