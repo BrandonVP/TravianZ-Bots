@@ -170,6 +170,13 @@ def settle_candidate(state, plan, village_count):
             return None
         return {"action": "upgrade", "slot": slot, "name": "Residence",
                 "reason": f"settling first: Residence {lvl + 1} of 10"}
+    # the game only offers the Residence at Main Building 5 (a young village is often below that)
+    mb = [(slot, b["level"]) for slot, b in buildings.items() if b["name"] == "Main Building"]
+    if mb:
+        slot, lvl = max(mb, key=lambda x: x[1])
+        if lvl < 5:
+            return {"action": "upgrade", "slot": slot, "name": "Main Building",
+                    "reason": f"settling first: Main Building {lvl + 1} of 5, for the Residence"}
     slot = _free_slot("Residence", buildings)
     if slot is None:
         return None

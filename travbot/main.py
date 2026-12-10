@@ -56,6 +56,7 @@ MIN_SLEEP, MAX_SLEEP, IDLE_SLEEP, ERROR_SLEEP = 60, 15 * 60, 10 * 60, 120
 PRESTART_SLEEP = 60          # before the world opens: try again every minute, so the bots start right at launch
 WORLD_OVER_SLEEP = 30 * 60   # once the world is won: look again every 30 min (a reset brings a new world)
 ATTACK_SLEEP = 120  # check more often while an attack is incoming
+SETTLE_CP_SHARE = 0.75  # a later village starts its Residence at this share of the next village's culture points
 REINFORCE_COOLDOWN_S = 3600  # one round of help per attacked village per hour
 REINFORCE_NOTE_S = 6 * 3600   # the "help is on the way" letter: once per attacked village per 6 hours
 ALLY_STATUS_MAX_AGE_S = 2 * 3600  # ignore an allied bot's status.json older than this
@@ -193,9 +194,19 @@ class Bot:
         return best
 
     def _settle(self, state, plan, capital, village_count):
-        """The settling Residence candidate (rules.settle_candidate): the capital only, after the opening."""
-        if not capital or self.phase == "opening":
+        """The settling Residence candidate (rules.settle_candidate), after the opening.
+
+        The capital builds its Residence first. Every later village builds its own too (2026-12-10): Residence 10
+        lets a village found ONE village, so once the capital's settlers had left, every bot sat at two villages
+        with more culture points than the third needs and nowhere to train settlers. A later village starts when
+        the account has SETTLE_CP_SHARE of the culture points for the next village, so a new village is not held
+        back by a Residence it cannot use yet."""
+        if self.phase == "opening":
             return None
+        if not capital:
+            cp = state.get("cp")
+            if not cp or cp[0] < SETTLE_CP_SHARE * cp[1]:
+                return None
         return rules.settle_candidate(state, plan, village_count)
 
     def _defend(self, state, plan, reserved, actions):

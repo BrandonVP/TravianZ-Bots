@@ -126,12 +126,15 @@ class GameClient:
 
     def village(self):
         """Current village state: resources, fields, buildings, queue, troops, incoming attacks."""
-        d1 = parse.parse_dorf1(self.get("dorf1.php"))
+        html = self.get("dorf1.php")
+        d1 = parse.parse_dorf1(html)
         d2 = parse.parse_dorf2(self.get("dorf2.php"))
         return {"resources": d1["resources"], "fields": d1["fields"],
                 "buildings": d2["buildings"], "queue": d1["queue"] or d2["queue"],
                 "troops": d1["troops"], "incoming": d1["incoming"], "villages": d1["villages"],
-                "gold": d1["gold"]}
+                "gold": d1["gold"],
+                # (have, needed for the next village) from the culture points card on the same page, or None
+                "cp": parse.parse_culture_points(html)}
 
     def capital_id(self):
         """Village id of the capital (from the own profile), or None."""
