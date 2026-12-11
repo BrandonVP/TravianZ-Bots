@@ -947,7 +947,8 @@ class Bot:
             members = {m["name"] for m in (self.humans.ally or {}).get("members", []) if not m.get("bot")}
             map_pop = {int(k): v.get("pop") for k, v in self.raid.data.get("villages", {}).items()}
             all_actions += self.army.strikes(seen, self.coords, plan, self.client.user, members, map_pop,
-                                             war_champ=self.champions.war_champion)
+                                             war_champ=self.champions.war_champion,
+                                             map_villages=self.raid.data.get("villages", {}))
         except (requests.RequestException, GameError, ValueError, KeyError, TypeError) as e:
             log.warning("army failed: %s", e)
         try:

@@ -6,7 +6,9 @@
   there, until the army village has Barracks 10 and Stable 10;
 - scouts that do not come back are followed by a bigger party after half an hour;
 - a strike is at least three quarters of the army at home; two strikes a day on one player, the second from
-  another bot (or the same one six hours later).
+  another bot (or the same one six hours later);
+- a player who attacks again (any player): 9 scouts first instead of 3, twice the scouts kept, the whole army,
+  one more strike a day, hostile two days longer, and his other villages on the map become targets too.
 """
 import pathlib, tempfile, time
 from travbot import combat, plan as planmod, rules
@@ -177,4 +179,69 @@ army._train = lambda state, plan, reserved, actions, uid, target: calls.append((
 army.village_step(2, village(2)["state"], "army", plan, "growth", None, [], 2, 1, None, {inf: 60, scout: 10})
 got = dict(calls)
 assert got[inf] == want[inf] - 60 and got[cav] == want[cav] and got[scout] == want[scout], (got, want)
+
+# --- 5. attacking again raises the answer ------------------------------------------------------------
+from travbot.intel import INCIDENT_GAP_S
+root = pathlib.Path(tempfile.mkdtemp())                         # a world of its own: an empty hostile list
+h = Hostiles(state_dir("state-e"), BOTS)
+c5 = Client()
+army5 = Army(c5, TRIBE, root / "state-e", h, False)
+MAP = {"910": {"x": -3, "y": -4, "owner": "Raider", "pop": 315},      # his second village: never attacked from
+       "911": {"x": -9, "y": -13, "owner": "Raider", "pop": 60},      # too small: left alone at every level
+       "912": {"x": 0, "y": 0, "owner": "Bystander", "pop": 500}}
+pop5 = {int(k): v["pop"] for k, v in MAP.items()}
+t0 = now - 3 * 86400
+
+
+def raid(move, t):
+    return h.observe(feed(1, NORTH, [attack(move, 60, "Raider", 905, (-2, -3), 10, "raid")]), now=t)
+
+
+def sent_to(c):
+    return sorted((s["xy"], s["c"], tuple(sorted(s["slots"].items()))) for s in c.sent)
+
+
+raid(1, t0)
+raid(2, t0 + 300)                                               # a second wave of the same attack
+p = h.active(5)[60]
+assert h.level(p) == 0, p
+assert set(h.active(5, t0 + 5.5 * 86400)) == set()              # first attack: forgotten after 5 days
+army5.strikes(villages(scouts=20), coords, plan, "AIBot", set(), pop5, map_villages=MAP)
+assert sent_to(c5) == [((-2, -3), 3, ((combat.slot_of(scout), 3),))], c5.sent   # 3 scouts, only where he came from
+assert army5.threat == 0 and army5.targets(plan, "growth", 2)[scout] == plan["army"]["scouts"]
+
+raid(3, now - 2 * INCIDENT_GAP_S)                               # he attacks again
+p = h.active(5)[60]
+assert h.level(p) == 1, p
+assert 60 in h.active(5, now + 6.5 * 86400) and 60 not in h.active(5, now + 7.5 * 86400)   # hostile 7 days now
+c5.sent.clear(); army5.data["scouting"].clear()
+army5.strikes(villages(scouts=20), coords, plan, "AIBot", set(), pop5, map_villages=MAP)
+got = sent_to(c5)
+assert got == [((-3, -4), 3, ((combat.slot_of(scout), 9),)), ((-2, -3), 3, ((combat.slot_of(scout), 9),))], got
+assert army5.threat == 1 and army5.targets(plan, "growth", 2)[scout] == 2 * plan["army"]["scouts"]
+# both villages scouted and weak: the whole army goes to the nearer one; three strikes a day on him now
+c5.sent.clear(); army5.data["scouting"].clear()
+for k in ("905", "910", "911", "912"):
+    army5.data["scouted"][k] = {"time": now - 60, "def_troops": {defender: 10}, "info": ""}
+vs = villages()
+acts = army5.strikes(vs, coords, plan, "AIBot", set(), pop5, map_villages=MAP)
+assert len(c5.sent) == 1 and c5.sent[0]["c"] == 3, c5.sent
+s = c5.sent[0]["slots"]
+assert s[combat.slot_of(inf)] == 200 and s[combat.slot_of(cav)] == 40, s            # all of it
+assert "attacked us 2 times" in acts[0]["name"], acts
+first = c5.sent[0]["xy"]
+for name in ("AIRoman", "AIThird", "AIFourth"):                 # two more bots may strike today, a fourth not
+    cN = Client()
+    aN = Army(cN, TRIBE, state_dir("state-" + name), h, False)
+    for k in ("905", "910"):
+        aN.data["scouted"][k] = {"time": now - 60, "def_troops": {}, "info": ""}
+    aN.strikes(villages(), coords, plan, name, set(), pop5, map_villages=MAP)
+    strikes = [x for x in cN.sent if x["c"] == 3]
+    assert len(strikes) == (0 if name == "AIFourth" else 1), (name, cN.sent)
+    assert all(x["xy"] in ((-2, -3), (-3, -4)) for x in cN.sent), cN.sent           # never the bystander or the small one
+raid(4, now - 1)                                                # and again: level 2, 27 scouts if there are that many
+assert h.level(h.active(5)[60]) == 2
+c5.sent.clear(); army5.data["scouting"].clear(); army5.data["scouted"].clear(); army5.data["skip"].clear()
+army5.strikes(villages(scouts=40), coords, plan, "AIBot", set(), pop5, map_villages=MAP)
+assert [x["slots"][combat.slot_of(scout)] for x in c5.sent] == [27, 13], c5.sent
 print("strike_home_test: ok")

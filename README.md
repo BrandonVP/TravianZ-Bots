@@ -125,6 +125,14 @@ humans, never villages under `min_target_pop`, never players under beginners pro
 `per_bot_per_day` per bot.
 Human members who were attacked get a short note. The bots still never raid active players.
 
+**Attacking again raises the answer** (any player; `Hostiles.level` in `travbot/intel.py`, 0 to 3): every further
+attack on the same alliance within 14 days is one level (waves leaving within an hour are one attack). Per level:
+the first scouting party is three times as big (3, 9, 27; the game lets scouts through by numbers), the villages
+that train the army keep one more set of scouts (10, 20, 30, 40), one more strike a day on the player and per
+bot, two more days on the hostile list. From level 1 the whole army goes instead of three quarters, the same bot strikes again after
+three hours instead of six, and every village of the player on the bot's map is a target, not only the ones
+they attacked from (`repeat_*` in `counter`). The margin, `min_target_pop` and "no catapults, no chiefs" stay.
+
 **Letters become requests** (`requests`, `travbot/letters.py`): for a letter from an alliance member the model
 lists what is asked (resources, reinforce, scout, attack; coordinates and "land at HH:MM" as written). The rules
 check it (member, their own village, hostile or Etruscan target for attacks, `per_member_per_day`), the bot acts

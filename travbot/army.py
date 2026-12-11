@@ -20,6 +20,14 @@ army role (2026-12-11): the army stands where it was trained, which is the capit
 Brandon 2026-12-11 "a little more aggressive": hostile for 5 days (was 3), two strikes a day on one player
 (was one), at least three quarters of the army (was half), within 30 squares (was 25).
 
+Attacking again raises the answer (Brandon 2026-12-11, for anyone; levels in travbot/intel.py). From the second
+attack on: the first scouting party is 9 instead of 3 (27 from the third attack; the game lets scouts through
+by numbers: 35 per attacking scout against 20 per defending scout and the wall, and all die only when the
+defence is the bigger), the villages that strike keep twice (three, four times) as many scouts, the whole army
+goes instead of three quarters, one more strike a day per level, the same bot again after 3 hours instead of 6,
+and every village of the player that the bot's map knows is a target, not only the ones they attacked from.
+The margin, the minimum population and "no catapults, no chiefs" do not change.
+
 Timed sends ("land at 20:00", from letters) are kept in army.json and fired when due; the game has no scheduled
 departure, so the bot reads the travel time from the confirmation page and waits.
 """
@@ -59,6 +67,7 @@ class Army:
                      ("log", []), ("scout_fail", {})):
             self.data.setdefault(k, v)
         self.upgrades_checked = 0.0
+        self.threat = 0   # highest level among the alliance's hostile players (set by strikes(), 0 = none repeat)
 
     def save(self):
         if self.dry_run:
@@ -97,7 +106,7 @@ class Army:
             out[combat.unit_id(self.tribe, 8)] = int(size * a["catapult_share"])  # catapults: Etruscan targets only
         scout = combat.SCOUTS.get(self.tribe)
         if scout:
-            out[scout] = a["scouts"]
+            out[scout] = a["scouts"] * (1 + self.threat)   # bigger scouting parties against a repeat attacker
         return {u: n for u, n in out.items() if n > 0}
 
     def village_step(self, vid, state, role, plan, phase, reserved, actions, villages=1, armies=1, extra=None,
@@ -266,17 +275,23 @@ class Army:
 
     # --- counter-strikes ------------------------------------------------------------------------------
 
-    def strikes(self, villages, coords, plan, me, member_names, map_pop, war_champ=None):
+    def strikes(self, villages, coords, plan, me, member_names, map_pop, war_champ=None, map_villages=None):
         """Answer attacks on the alliance from every village with attack troops at home, the strongest first.
-        `map_pop`: wref -> population (raid book map). Returns actions."""
+        `map_pop`: wref -> population; `map_villages`: wref -> {"x", "y", "owner"} (both from the raid book's
+        map), for the other villages of a player who attacked more than once. Returns actions."""
         cfg = plan["counter"]
+        self.threat = 0
         if not cfg["enabled"]:
             return []
         now = time.time()
         hostile = self.hostiles.active(cfg["hostile_days"], now)
         if not hostile:
             return []
-        if len(self.hostiles.strikes_since(now - 86400, bot=me)) >= cfg["per_bot_per_day"]:
+        level = {uid: self.hostiles.level(p, now) for uid, p in hostile.items()}
+        self.threat = max(level.values())
+        step = cfg["repeat_strikes_step"]
+        per_bot = cfg["per_bot_per_day"] + step * self.threat
+        if len(self.hostiles.strikes_since(now - 86400, bot=me)) >= per_bot:
             return []
         actions = []
         scout = combat.SCOUTS.get(self.tribe)
@@ -291,19 +306,26 @@ class Army:
             if not offence or not c or st["incoming"]["attacks"] or not rules.find_slot(st, "Rally Point"):
                 continue
             rams = st["troops"].get(combat.unit_id(self.tribe, 7), 0)
+            scouts_home = st["troops"].get(scout, 0) if scout else 0
             targets = []
             for uid, p in hostile.items():
-                for wref, xy in p["villages"].items():
+                known = {int(w): xy for w, xy in p["villages"].items()}   # the villages they attacked from
+                if level[uid] and cfg["repeat_other_villages"]:           # attacked again: all their villages
+                    for w, mv in (map_villages or {}).items():
+                        if mv.get("owner") == p["name"]:
+                            known.setdefault(int(w), [mv.get("x"), mv.get("y")])
+                for wref, xy in known.items():
                     if not xy or xy[0] is None:
                         continue
                     d = math.hypot(xy[0] - c[0], xy[1] - c[1])
                     if d <= cfg["radius"]:
-                        targets.append((d, uid, p, int(wref), xy))
+                        targets.append((d, uid, p, wref, xy))
             for d, uid, p, wref, (x, y) in sorted(targets, key=lambda t: (t[0], t[3])):
                 key = str(wref)
+                lvl = level[uid]
                 if now < self.data["skip"].get(key, 0):
                     continue
-                if len(self.hostiles.strikes_since(now - 86400, uid=uid)) >= cfg["per_target_per_day"]:
+                if len(self.hostiles.strikes_since(now - 86400, uid=uid)) >= cfg["per_target_per_day"] + step * lvl:
                     continue
                 pop = map_pop.get(wref)
                 if pop is not None and pop < cfg["min_target_pop"]:
@@ -313,24 +335,29 @@ class Army:
                 if not seen or now - seen["time"] > (SCOUT_RETRY_S if lost else cfg["scout_max_age_h"] * 3600):
                     if now - self.data["scouting"].get(key, 0) < SCOUT_WAIT_S:
                         continue  # scouts on the way
-                    at_home = st["troops"].get(scout, 0) if scout else 0
-                    n = min(at_home, cfg["scouts_per_run"] * 3 ** min(self.data["scout_fail"].get(key, 0), 3))
+                    # three times as many for every party that died and for every level of a repeat attacker
+                    n = min(scouts_home,
+                            cfg["scouts_per_run"] * 3 ** min(self.data["scout_fail"].get(key, 0) + lvl, 3))
                     if n >= cfg["scouts_per_run"]:
-                        actions += self._send(v, x, y, 3, {combat.slot_of(scout): n},
-                                              f"scout {p['name']}'s village ({x}|{y})", spy=1)
+                        sent = self._send(v, x, y, 3, {combat.slot_of(scout): n},
+                                          f"scout {p['name']}'s village ({x}|{y})", spy=1)
+                        actions += sent
+                        if sent:
+                            scouts_home -= n
                         if not self.dry_run:
                             self.data["scouting"][key] = int(now)
                     continue
                 if lost:
                     continue   # nothing known yet; the bigger scouting party goes after SCOUT_RETRY_S
                 if not offence:
-                    break
+                    continue   # the army has left this round; the other villages are still scouted
                 inf, cav = combat.attack_power(offence)
                 need = cfg["margin"] * combat.defence_power(seen["def_troops"], inf / max(inf + cav, 1))
                 theirs = 0
                 if p.get("force"):
                     theirs = sum(combat.attack_power({int(u): n for u, n in p["force"].items()}))
-                floor = cfg["min_share"] * (inf + cav)   # a strike is a real part of the army, whatever the defence
+                # a strike is a real part of the army, whatever the defence; all of it against a repeat attacker
+                floor = (cfg["repeat_min_share"] if lvl else cfg["min_share"]) * (inf + cav)
                 force = combat.size_force(offence, max(need, floor, min(cfg["size_factor"] * theirs, inf + cav)))
                 if force is None:
                     self._note(f"{p['name']}'s village ({x}|{y}) is too strong to strike now "
@@ -342,19 +369,21 @@ class Army:
                     slots[7] = min(rams, max(1, sum(force.values()) // 15))
                 champ = war_champ(v["id"]) if war_champ else None   # the war champion marches along when home
                 acts = self._send(v, x, y, 3, slots, f"strike back at {p['name']}'s village ({x}|{y})"
-                                  + (" with the war champion" if champ else ""), champ_id=champ)
+                                  + (" with the war champion" if champ else "")
+                                  + (f" - attacked us {lvl + 1} times" if lvl else ""), champ_id=champ)
                 if acts:
                     actions += acts
                     if not self.dry_run:
                         self.hostiles.note_strike(uid, me, wref, force, now)
-                        self.data["skip"][key] = now + STRIKE_RETRY_S   # the day's next strike is another bot's, or later
+                        # the day's next strike on this village is another bot's, or later
+                        self.data["skip"][key] = now + (STRIKE_RETRY_S // 2 if lvl else STRIKE_RETRY_S)
                     for u, n in force.items():
                         offence[u] -= n
                     offence = {u: n for u, n in offence.items() if n > 0}
                     self._tell_victims(uid, p, me, member_names)
                 else:
                     self.data["skip"][key] = now + 86400
-                if len(self.hostiles.strikes_since(now - 86400, bot=me)) >= cfg["per_bot_per_day"]:
+                if len(self.hostiles.strikes_since(now - 86400, bot=me)) >= per_bot:
                     return actions
         return actions
 

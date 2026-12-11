@@ -13,6 +13,12 @@ The list is shared by all bot threads (hostiles.json next to the state folders),
 member is answered by whichever bot OF THAT ALLIANCE is best placed. Every record keeps which alliance was
 attacked and when (2026-12-11): with two bot alliances the one list made the South bots scout a South bot for
 raiding a North member, and would have sent them against their own human members the same way.
+
+Attacking again raises the answer (Brandon 2026-12-11, for anyone who attacks): Hostiles.level() is 0 for a first
+attack and goes up by one for every further attack on the same alliance within REPEAT_WINDOW_DAYS, to MAX_LEVEL.
+Waves that leave within INCIDENT_GAP_S of the first count as one attack. From level 1 the bots send bigger
+scouting parties, the whole army, more strikes a day, also at the attacker's other villages (travbot/army.py),
+and the player stays hostile EXTRA_DAYS_PER_LEVEL longer per level.
 """
 import json
 import threading
@@ -20,6 +26,10 @@ import time
 
 _LOCK = threading.Lock()
 NEVER = {0, 1, 2, 3, 4, 5}   # Village of the Elders, admin accounts, Nature, Etruscans, Taskmaster, Multihunter
+INCIDENT_GAP_S = 3600        # movements first seen within an hour of an attack's first one are its waves
+REPEAT_WINDOW_DAYS = 14      # attacks this far back count towards "attacked again"
+MAX_LEVEL = 3
+EXTRA_DAYS_PER_LEVEL = 2     # a repeat attacker stays hostile this much longer per level
 
 
 def _load(path):
@@ -85,6 +95,10 @@ class Hostiles:
                 p["attacks"] += 1
                 p["last"] = now
                 p.setdefault("alliances", {})[self.alliance] = now   # which alliance they attacked, and when
+                hits = p.setdefault("hits", {}).setdefault(self.alliance, [])   # one time per attack (not per wave)
+                if not hits or now - hits[-1] > INCIDENT_GAP_S:
+                    hits.append(now)
+                p["hits"][self.alliance] = [t for t in hits if now - t <= REPEAT_WINDOW_DAYS * 86400]
                 p["last_kind"] = inc.get("kind")
                 victim = members.get(inc.get("to_owner"), {}).get("name", "?")
                 p["victims"][victim] = p["victims"].get(victim, 0) + 1
@@ -114,8 +128,16 @@ class Hostiles:
             return {}
         data = _load(self.path)
         return {int(u): p for u, p in data["players"].items()
-                if now - (p.get("alliances") or {}).get(self.alliance, 0) <= days * 86400
+                if now - (p.get("alliances") or {}).get(self.alliance, 0)
+                <= (days + EXTRA_DAYS_PER_LEVEL * self.level(p, now)) * 86400
                 and p.get("name") not in self.bots and p.get("name") not in self.members}
+
+    def level(self, p, now=None):
+        """How far the answer to this player is raised: 0 after one attack on this bot's alliance, +1 for every
+        further attack within REPEAT_WINDOW_DAYS, at most MAX_LEVEL."""
+        now = now or time.time()
+        hits = [t for t in (p.get("hits") or {}).get(self.alliance, []) if now - t <= REPEAT_WINDOW_DAYS * 86400]
+        return max(0, min(MAX_LEVEL, len(hits) - 1))
 
     def strikes_since(self, since, uid=None, bot=None):
         data = _load(self.path)
@@ -151,5 +173,7 @@ class Hostiles:
         out = []
         for uid, p in sorted(self.active(days, now).items(), key=lambda kv: -kv[1].get("last", 0)):
             victims = ", ".join(f"{v} x{n}" for v, n in p["victims"].items())
-            out.append(f"{p['name']} (uid {uid}): {p['attacks']} attack(s) on {victims}")
+            lvl = self.level(p, now)
+            out.append(f"{p['name']} (uid {uid}): {p['attacks']} attack(s) on {victims}"
+                       + (f"; attacked {lvl + 1} times, answer raised to level {lvl}" if lvl else ""))
         return out[:10]

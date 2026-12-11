@@ -194,6 +194,12 @@ DEFAULT_PLAN = {
         "min_share": 0.75,
         "per_target_per_day": 2,
         "per_bot_per_day": 3,
+        # a player who attacks again (intel.Hostiles.level, 1-3): this many more strikes a day per level (on the
+        # player and per bot), the whole army instead of min_share, scouting parties three times as big per
+        # level, and every village of theirs the bot knows is a target, not only those they attacked from
+        "repeat_strikes_step": 1,
+        "repeat_min_share": 1.0,
+        "repeat_other_villages": True,
         "min_target_pop": 100,
         "scout_max_age_h": 6,
         "scouts_per_run": 3,
