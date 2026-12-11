@@ -7,9 +7,12 @@ Sources:
 - the bots' own defence reports: what the attacker sent (so a counter-strike can be sized to it).
 
 A player stays hostile for `counter.hostile_days` after their last attack. Never hostile: the Etruscans (uid 3,
-handled as Natar targets), Nature, the Village of the Elders (uid 0), members of the own alliance and the bots.
+handled as Natar targets), Nature, the Village of the Elders (uid 0), members of the own alliance and the bots
+(of either alliance: the bots do not fight each other).
 The list is shared by all bot threads (hostiles.json next to the state folders), so an attack on one bot or
-member is answered by whichever bot is best placed.
+member is answered by whichever bot OF THAT ALLIANCE is best placed. Every record keeps which alliance was
+attacked and when (2026-12-11): with two bot alliances the one list made the South bots scout a South bot for
+raiding a North member, and would have sent them against their own human members the same way.
 """
 import json
 import threading
@@ -32,9 +35,28 @@ def _save(path, data):
     tmp.replace(path)
 
 
+def bot_names(state_dir):
+    """Account names of every bot (the state folders next to this one), whichever alliance they are in."""
+    out = set()
+    for d in state_dir.parent.glob("state*"):
+        try:
+            out.add(json.loads((d / "bot-account.json").read_text(encoding="utf-8"))["user"])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return out
+
+
+def _alliance_key(feed):
+    a = feed.get("alliance")
+    return str((a.get("id") or a.get("name") or "?") if isinstance(a, dict) else a)
+
+
 class Hostiles:
-    def __init__(self, state_dir):
+    def __init__(self, state_dir, bots=None):
         self.path = state_dir.parent / "hostiles.json"
+        self.bots = set(bot_names(state_dir) if bots is None else bots)
+        self.alliance = None    # this bot's alliance (id from the feed), set by observe()
+        self.members = set()    # names of its members: never struck, even if they attacked before they joined
 
     def observe(self, feed, now=None):
         """Record the attacks in an alliance feed. Returns [(attacker name, target owner name)] seen for the first time."""
@@ -42,12 +64,14 @@ class Hostiles:
             return []
         now = now or time.time()
         members = {m["uid"]: m for m in feed.get("members", [])}
+        self.alliance = _alliance_key(feed)
+        self.members = {m.get("name") for m in members.values()}
         new = []
         with _LOCK:
             data = _load(self.path)
             for inc in feed.get("incoming", []):
                 uid = inc.get("from_owner")
-                if not uid or uid in NEVER or uid in members:
+                if not uid or uid in NEVER or uid in members or inc.get("from_name") in self.bots:
                     continue
                 key = str(inc.get("moveid"))
                 if key in data["moves"]:
@@ -60,6 +84,7 @@ class Hostiles:
                 p["villages"][str(inc.get("from"))] = [inc.get("from_x"), inc.get("from_y")]
                 p["attacks"] += 1
                 p["last"] = now
+                p.setdefault("alliances", {})[self.alliance] = now   # which alliance they attacked, and when
                 p["last_kind"] = inc.get("kind")
                 victim = members.get(inc.get("to_owner"), {}).get("name", "?")
                 p["victims"][victim] = p["victims"].get(victim, 0) + 1
@@ -82,10 +107,15 @@ class Hostiles:
                 _save(self.path, data)
 
     def active(self, days, now=None):
-        """{uid: record} of players who attacked within `days`."""
+        """{uid: record} of players who attacked THIS bot's alliance within `days` (nobody before the first
+        alliance feed has been read). Never a bot, never a member of the alliance."""
         now = now or time.time()
+        if self.alliance is None:
+            return {}
         data = _load(self.path)
-        return {int(u): p for u, p in data["players"].items() if now - p.get("last", 0) <= days * 86400}
+        return {int(u): p for u, p in data["players"].items()
+                if now - (p.get("alliances") or {}).get(self.alliance, 0) <= days * 86400
+                and p.get("name") not in self.bots and p.get("name") not in self.members}
 
     def strikes_since(self, since, uid=None, bot=None):
         data = _load(self.path)

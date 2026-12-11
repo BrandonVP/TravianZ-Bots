@@ -109,16 +109,21 @@ playbook; its plan applies to every village and the village **roles** add their 
 - **Army** (`army`): attack units kept in the army village (`unit_target` x1 growth, x2 relics, x3 wonder), the
   tribe's best infantry and cavalry by attack per resource (never the basic defender), rams, catapults from the
   relics phase, scouts. The Academy researches them; the Blacksmith (attack) and Armoury (defence) upgrade them
-  (account-wide in this game). Town Halls hold celebrations for culture points (`culture`).
+  (account-wide in this game). Town Halls hold celebrations for culture points (`culture`). A bot's first village
+  does everything, so a young account's army stands in its capital: the capital goes on training it (and holds
+  the champions) until the army village has Barracks 10 and Stable 10 (`Roles.military`).
 
 **Hostile list and counter-strike** (`counter`, fair-play limits fixed in code, the advisor can't change them):
 every attack or raid on an alliance member (bots included) puts the attacker on the shared hostile list for
-`hostile_days`. The army village scouts the attacker's village, then strikes when the estimate wins with a
-`margin` (1.5): a normal attack with infantry/cavalry and rams, sized to win and to about `size_factor` x what
-the attacker sent. Never catapults or chiefs against humans, never villages under `min_target_pop`, never
-players under beginners protection, at most `per_target_per_day` strikes on a player (all bots) and
-`per_bot_per_day` per bot. Human members who were attacked get a short note. The bots still never raid active
-players.
+`hostile_days` (5), for the bots of the alliance that was attacked: never for the other alliance's bots, and a
+bot is never on the list. The village that holds the army scouts the attacker's village (within `radius`, 30),
+then strikes when the estimate wins with a `margin` (1.5): a normal attack with infantry/cavalry and rams, at
+least `min_share` (three quarters) of the army at home and about `size_factor` x what the attacker sent. Scouts
+that do not come back are followed by three times as many half an hour later. Never catapults or chiefs against
+humans, never villages under `min_target_pop`, never players under beginners protection, at most
+`per_target_per_day` (2) strikes on a player (all bots; one bot not twice within six hours) and
+`per_bot_per_day` per bot.
+Human members who were attacked get a short note. The bots still never raid active players.
 
 **Letters become requests** (`requests`, `travbot/letters.py`): for a letter from an alliance member the model
 lists what is asked (resources, reinforce, scout, attack; coordinates and "land at HH:MM" as written). The rules

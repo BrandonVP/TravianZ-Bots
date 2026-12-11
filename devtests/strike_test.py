@@ -14,7 +14,7 @@ plan = planmod.validate({})   # defaults (incl. counter) for a clean test
 bot.tick({**plan})
 bot.humans.refresh(c)
 members = {m["name"] for m in bot.humans.ally["members"]}
-army_v = next(v for v in bot.last_seen if bot.role_of.get(v["id"]) == "army")
+army_v = next(v for v in bot.last_seen if bot.mil_role.get(v["id"]) == "army")
 ac = bot.coords[army_v["id"]]
 cands = [(math.hypot(v["x"] - ac[0], v["y"] - ac[1]), k, v) for k, v in bot.raid.data["villages"].items()
          if v.get("owner") and v["owner"] not in members and v["owner"] not in plan["raid"]["exclude"]
@@ -35,7 +35,7 @@ def run(label, troops, scouted=None, popmap=pop):
     bot.army.data["scouting"].clear(); bot.army.data["skip"].clear(); bot.army.data["scouted"].clear()
     if scouted is not None:
         bot.army.data["scouted"][str(wref)] = {"time": time.time(), "def_troops": scouted, "info": ""}
-    acts = bot.army.strikes(bot.last_seen, bot.role_of, bot.coords, plan, acc["user"], members, popmap)
+    acts = bot.army.strikes(bot.last_seen, bot.coords, plan, acc["user"], members, popmap)
     print(f"--- {label}: {[a['name'] for a in acts]}  log: {[e['text'] for e in bot.army.data['log'][-1:]]}")
 run("A no scouting yet", {scout: 5, off: 200})
 run("B weak target", {scout: 5, off: 200}, {rules.basic_defender(bot.tribe): 20})

@@ -11,6 +11,12 @@ feeder   the rest: economy, Marketplace (feeding the army village and allies), s
 The role targets go in front of the plan's own building targets for that village (the advisor's plan applies to
 every village alike). Requirements the game enforces are respected by the order of the lists; anything the game
 does not offer yet is simply skipped that round.
+
+Who trains the army (2026-12-11): a bot's first village does everything, so its Barracks, Stable, Blacksmith and
+the whole army stand in the capital when the second village is founded. That new village gets the army role and
+its buildings at once, but until it can train an army itself (ARMY_READY) the capital goes on training, holds
+the champions and clears oases: Roles.military(). Before this the army stopped growing for weeks and no
+counter-strike could leave, because the "army village" was an empty new village.
 """
 import json
 
@@ -41,6 +47,10 @@ TARGETS = {
         "wonder": [("Marketplace", 20), ("Trade Office", 10)],
     },
 }
+
+
+# an army village trains the army itself from these building levels on (the end of its "growth" list)
+ARMY_READY = (("Barracks", 10), ("Stable", 10))
 
 
 def phase_index(phase):
@@ -97,3 +107,24 @@ class Roles:
             tmp.write_text(json.dumps(self.data), encoding="utf-8")
             tmp.replace(self.path)
         return {vid: ("capital" if vid == capital else "army" if vid in army else "feeder") for vid in ids}
+
+    def note_ready(self, villages, role_of):
+        """Remember the army villages that can train the army themselves now (kept once reached)."""
+        ready = [vid for vid in self.data.get("ready", []) if role_of.get(vid) == "army"]
+        for v in villages:
+            if role_of.get(v["id"]) == "army" and v["id"] not in ready and v["id"] is not None \
+                    and all(rules.building_level(v["state"], b) >= lv for b, lv in ARMY_READY):
+                ready.append(v["id"])
+        if ready != self.data.get("ready", []):
+            self.data["ready"] = ready
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.data), encoding="utf-8")
+            tmp.replace(self.path)
+
+    def military(self, role_of, capital):
+        """{village id: role} for army work (training, champions, oases). The same as `role_of` once an army
+        village is ready; until then the capital is the army village and the new one only builds."""
+        ready = set(self.data.get("ready", []))
+        if capital not in role_of or any(vid in ready for vid, r in role_of.items() if r == "army"):
+            return dict(role_of)
+        return {vid: ("army" if vid == capital else "feeder" if r == "army" else r) for vid, r in role_of.items()}

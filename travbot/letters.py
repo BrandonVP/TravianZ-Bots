@@ -257,8 +257,8 @@ class Requests:
         if not etruscan and not plan["counter"]["enabled"]:
             return ("Counter-strikes are switched off at the moment; you did not attack.", False)
         land = _land_time(q["land_at"])
-        for dist, v, c in self._nearest(q["x"], q["y"], lambda v: self.bot.role_of.get(v["id"]) == "army"
-                                        and rules.find_slot(v["state"], "Rally Point")
+        # any village with attack troops at home (the army stands in the capital while the army village is young)
+        for dist, v, c in self._nearest(q["x"], q["y"], lambda v: rules.find_slot(v["state"], "Rally Point")
                                         and not v["state"]["incoming"]["attacks"]):
             st = v["state"]
             offence = {u: int(st["troops"].get(u, 0) * cfg["attack_share"]) for u in combat.offence_units(self.bot.tribe)}

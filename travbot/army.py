@@ -2,16 +2,23 @@
 celebrations, and the counter-strike against players who attack the alliance.
 
 Fair play (Brandon 2026-11-13: no heavy raiding of active players; "you want an ally that has your back"):
-- the bots attack a human only when that player is on the hostile list (attacked a bot or a member within
-  `counter.hostile_days`), at most `per_target_per_day` strikes on one player (all bots together) and
-  `per_bot_per_day` per bot;
+- the bots attack a human only when that player is on the hostile list (attacked a bot or a member of the
+  bot's OWN alliance within `counter.hostile_days`), at most `per_target_per_day` strikes on one player (all
+  bots together) and `per_bot_per_day` per bot;
 - never a village below `min_target_pop`, never a player under beginners protection (the game refuses anyway);
 - normal attacks with infantry/cavalry and rams only: no catapults and no chiefs against humans;
 - the force is sized to win with a margin and to roughly what the attacker sent (`size_factor`), not more, but
   never less than `min_share` of the army at home: an empty village and an unknown attacker used to mean a
   "strike" of one soldier of each kind;
-- a scouting run comes first, so the bots don't throw troops at an army they can't beat.
+- a scouting run comes first, so the bots don't throw troops at an army they can't beat. Scouts that do not
+  come back are followed by three times as many half an hour later (then all of them), not by the same three
+  every six hours: a player with a few scouts at home was safe from every strike.
 Catapults are trained from the relics phase for Etruscan (Natar) targets only (relics, Wonder support).
+
+A strike leaves from whichever village holds attack troops, strongest first, not only from the village with the
+army role (2026-12-11): the army stands where it was trained, which is the capital for a young account.
+Brandon 2026-12-11 "a little more aggressive": hostile for 5 days (was 3), two strikes a day on one player
+(was one), at least three quarters of the army (was half), within 30 squares (was 25).
 
 Timed sends ("land at 20:00", from letters) are kept in army.json and fired when due; the game has no scheduled
 departure, so the bot reads the travel time from the confirmation page and waits.
@@ -29,6 +36,7 @@ log = logging.getLogger("travbot")
 PHASE_ARMY = {"opening": 0, "second village": 0, "growth": 1.0, "relics": 2.0, "wonder": 3.0}
 PER_VILLAGE_CAP = 250        # attack units per village the bot owns, whatever the plan says (economy first)
 SCOUT_WAIT_S = 3 * 3600      # a scouting run without a report after this long counts as lost
+SCOUT_RETRY_S = 30 * 60      # scouts that died are followed by a bigger party after this
 STRIKE_RETRY_S = 6 * 3600    # a target that was too strong / refused is looked at again after this
 
 
@@ -48,7 +56,7 @@ class Army:
         self.path = state_dir / "army.json"
         self.data = _load(self.path, {})
         for k, v in (("scouted", {}), ("scouting", {}), ("skip", {}), ("schedule", []), ("seen_reports", []),
-                     ("log", [])):
+                     ("log", []), ("scout_fail", {})):
             self.data.setdefault(k, v)
         self.upgrades_checked = 0.0
 
@@ -92,11 +100,17 @@ class Army:
             out[scout] = a["scouts"]
         return {u: n for u, n in out.items() if n > 0}
 
-    def village_step(self, vid, state, role, plan, phase, reserved, actions, villages=1, armies=1, extra=None):
+    def village_step(self, vid, state, role, plan, phase, reserved, actions, villages=1, armies=1, extra=None,
+                     elsewhere=None):
         """Army work for one village (called from Bot.village_tick). `extra`: {unit: n} also wanted at home
-        (the units the next champion is made from)."""
+        (the units the next champion is made from). `elsewhere`: {unit: n} standing in the bot's other villages:
+        attack troops there count towards the target (the army a capital trained stays there when the army
+        village takes over), scouts do not (every village that strikes needs its own)."""
         if role == "army":
             want = self.targets(plan, phase, villages, armies)
+            for u in want:
+                if u != combat.SCOUTS.get(self.tribe):
+                    want[u] = max(0, want[u] - (elsewhere or {}).get(u, 0))
             for u, n in (extra or {}).items():
                 want[u] = max(want.get(u, 0), n)
             self._research(state, want, actions)
@@ -225,6 +239,10 @@ class Army:
                 self.data["scouted"][key] = {"time": int(time.time()), "def_troops": d["def_troops"],
                                              "info": d.get("info", "")[:200]}
                 self.data["scouting"].pop(key, None)
+                if d["def_troops"] is None:   # no scout came back: the next party is bigger
+                    self.data["scout_fail"][key] = self.data["scout_fail"].get(key, 0) + 1
+                else:
+                    self.data["scout_fail"].pop(key, None)
                 asker = self.data.get("scout_requests", {}).pop(key, None)
                 if asker and not self.dry_run:
                     self._report_scouting(asker, topic, d)
@@ -248,9 +266,9 @@ class Army:
 
     # --- counter-strikes ------------------------------------------------------------------------------
 
-    def strikes(self, villages, roles, coords, plan, me, member_names, map_pop, war_champ=None):
-        """Answer attacks on the alliance from the army villages. `map_pop`: wref -> population (raid book map).
-        Returns actions."""
+    def strikes(self, villages, coords, plan, me, member_names, map_pop, war_champ=None):
+        """Answer attacks on the alliance from every village with attack troops at home, the strongest first.
+        `map_pop`: wref -> population (raid book map). Returns actions."""
         cfg = plan["counter"]
         if not cfg["enabled"]:
             return []
@@ -262,15 +280,16 @@ class Army:
             return []
         actions = []
         scout = combat.SCOUTS.get(self.tribe)
-        for v in villages:
-            if roles.get(v["id"]) != "army":
-                continue
+
+        def home(v):
+            troops = v["state"]["troops"]
+            return {u: troops[u] for u in combat.offence_units(self.tribe) if troops.get(u, 0) > 0}
+        for v in sorted(villages, key=lambda v: -sum(combat.attack_power(home(v)))):
             c = coords.get(v["id"])
             st = v["state"]
-            if not c or st["incoming"]["attacks"] or not rules.find_slot(st, "Rally Point"):
+            offence = home(v)
+            if not offence or not c or st["incoming"]["attacks"] or not rules.find_slot(st, "Rally Point"):
                 continue
-            offence = {u: st["troops"].get(u, 0) for u in combat.offence_units(self.tribe)}
-            offence = {u: n for u, n in offence.items() if n > 0}
             rams = st["troops"].get(combat.unit_id(self.tribe, 7), 0)
             targets = []
             for uid, p in hostile.items():
@@ -280,7 +299,7 @@ class Army:
                     d = math.hypot(xy[0] - c[0], xy[1] - c[1])
                     if d <= cfg["radius"]:
                         targets.append((d, uid, p, int(wref), xy))
-            for d, uid, p, wref, (x, y) in sorted(targets):
+            for d, uid, p, wref, (x, y) in sorted(targets, key=lambda t: (t[0], t[3])):
                 key = str(wref)
                 if now < self.data["skip"].get(key, 0):
                     continue
@@ -290,18 +309,20 @@ class Army:
                 if pop is not None and pop < cfg["min_target_pop"]:
                     continue
                 seen = self.data["scouted"].get(key)
-                if not seen or now - seen["time"] > cfg["scout_max_age_h"] * 3600:
+                lost = bool(seen) and seen["def_troops"] is None   # the last scouts did not come back
+                if not seen or now - seen["time"] > (SCOUT_RETRY_S if lost else cfg["scout_max_age_h"] * 3600):
                     if now - self.data["scouting"].get(key, 0) < SCOUT_WAIT_S:
                         continue  # scouts on the way
-                    if scout and st["troops"].get(scout, 0) >= cfg["scouts_per_run"]:
-                        actions += self._send(v, x, y, 3, {combat.slot_of(scout): cfg["scouts_per_run"]},
+                    at_home = st["troops"].get(scout, 0) if scout else 0
+                    n = min(at_home, cfg["scouts_per_run"] * 3 ** min(self.data["scout_fail"].get(key, 0), 3))
+                    if n >= cfg["scouts_per_run"]:
+                        actions += self._send(v, x, y, 3, {combat.slot_of(scout): n},
                                               f"scout {p['name']}'s village ({x}|{y})", spy=1)
                         if not self.dry_run:
                             self.data["scouting"][key] = int(now)
                     continue
-                if seen["def_troops"] is None:
-                    self.data["skip"][key] = now + STRIKE_RETRY_S
-                    continue
+                if lost:
+                    continue   # nothing known yet; the bigger scouting party goes after SCOUT_RETRY_S
                 if not offence:
                     break
                 inf, cav = combat.attack_power(offence)
@@ -326,6 +347,7 @@ class Army:
                     actions += acts
                     if not self.dry_run:
                         self.hostiles.note_strike(uid, me, wref, force, now)
+                        self.data["skip"][key] = now + STRIKE_RETRY_S   # the day's next strike is another bot's, or later
                     for u, n in force.items():
                         offence[u] -= n
                     offence = {u: n for u, n in offence.items() if n > 0}

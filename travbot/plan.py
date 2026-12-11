@@ -184,13 +184,15 @@ DEFAULT_PLAN = {
     },
     "counter": {
         # the hostile list and the counter-strike (fair play: see travbot/army.py). The advisor cannot change these.
+        # 2026-12-11 (Brandon: "a little more aggressive"): hostile 3 -> 5 days, radius 25 -> 30, size_factor
+        # 1.5 -> 2, min_share 0.5 -> 0.75, per_target_per_day 1 -> 2. The margin stays: it is what keeps the army alive.
         "enabled": True,
-        "hostile_days": 3,
-        "radius": 25,
+        "hostile_days": 5,
+        "radius": 30,
         "margin": 1.5,
-        "size_factor": 1.5,
-        "min_share": 0.5,
-        "per_target_per_day": 1,
+        "size_factor": 2.0,
+        "min_share": 0.75,
+        "per_target_per_day": 2,
         "per_bot_per_day": 3,
         "min_target_pop": 100,
         "scout_max_age_h": 6,

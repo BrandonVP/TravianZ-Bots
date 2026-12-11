@@ -146,7 +146,8 @@ class Bot:
         self.hostiles = Hostiles(state_dir)
         self.army = Army(client, tribe, state_dir, self.hostiles, dry_run)
         self.roles = Roles(state_dir)
-        self.role_of = {}          # village id -> capital / army / feeder
+        self.role_of = {}          # village id -> capital / army / feeder (which buildings a village gets)
+        self.mil_role = {}         # the same for army work: the capital is "army" until the army village can train
         self.support = Support(client, tribe, state_dir, dry_run)
         self.champions = ChampionPlan(client, tribe, state_dir, dry_run)   # war / steward / guardian
         self.champ_extra = {}      # units the army village keeps so the next champion can be made
@@ -753,9 +754,15 @@ class Bot:
             except (requests.RequestException, GameError, ValueError, KeyError) as e:
                 log.warning("[%s] raider training failed: %s", self.vname, e)
             try:
-                self.army.village_step(vid, state, role, base_plan, self.phase, reserved, actions, village_count,
-                                       max(1, sum(1 for r in self.role_of.values() if r == "army")),
-                                       self.champ_extra if role == "army" else None)
+                mil = self.mil_role.get(vid, role)   # the capital trains the army until the army village can
+                elsewhere = {}
+                for o in self.last_seen:
+                    if o["id"] != vid:
+                        for u, n in o["state"]["troops"].items():
+                            elsewhere[u] = elsewhere.get(u, 0) + n
+                self.army.village_step(vid, state, mil, base_plan, self.phase, reserved, actions, village_count,
+                                       max(1, sum(1 for r in self.mil_role.values() if r == "army")),
+                                       self.champ_extra if mil == "army" else None, elsewhere)
             except (requests.RequestException, GameError, ValueError, KeyError, TypeError) as e:
                 log.warning("[%s] army work failed: %s", self.vname, e)
         return state, actions, waits, reserved, note
@@ -856,12 +863,15 @@ class Bot:
                                                 or {k: {"prod": 0} for k in ("wood", "clay", "iron", "crop")}}}
                      for v in villages]
         self.role_of = self.roles.assign(known, self.capital)
+        self.mil_role = self.roles.military(self.role_of, self.capital)
         if plan["champion"]["enabled"] and plan["champion"]["strategy"]:
             best_hall = max((rules.building_level(v["state"], "Hero's Mansion") for v in self.last_seen), default=0)
             self.champ_extra = self.champions.wanted_units(best_hall, self.phase)
         log.info("world day %s, phase %s; roles: %s", self.day or "?", self.phase,
-                 ", ".join(f"{v['name']} {self.role_of.get(v['id'])}" for v in villages
-                           if self.role_of.get(v["id"]) != "feeder") or "all feeders")
+                 ", ".join(f"{v['name']} {self.role_of.get(v['id'])}"
+                           + (" (trains the army)" if self.mil_role.get(v["id"]) == "army"
+                              and self.role_of.get(v["id"]) != "army" else "")
+                           for v in villages if self.role_of.get(v["id"]) != "feeder") or "all feeders")
         try:
             self.allies = ally_status(self.state_dir)
         except OSError as e:
@@ -905,6 +915,8 @@ class Bot:
         except (requests.RequestException, GameError, ValueError, KeyError) as e:
             log.warning("resource sharing failed: %s", e)
         self.last_seen = seen
+        if not self.dry_run:
+            self.roles.note_ready(seen, self.role_of)
         try:  # the alliance's human members: read once per round for gifts and reinforcement targets
             if self.humans.refresh(self.client):
                 for who, victim in self.hostiles.observe(self.humans.ally):
@@ -913,7 +925,8 @@ class Bot:
         except (requests.RequestException, GameError, ValueError, KeyError, TypeError) as e:
             log.warning("help for human members failed: %s", e)
         try:  # reports: what attackers sent, what our scouts saw
-            self.army.learn([v["name"] for v in seen])
+            # a single village has no name in the village list ("village"): its reports carry the default name
+            self.army.learn([v["name"] if v["id"] is not None else f"{self.client.user}'s village" for v in seen])
         except (requests.RequestException, GameError, ValueError, KeyError, TypeError) as e:
             log.warning("reading reports failed: %s", e)
         try:
@@ -933,7 +946,7 @@ class Bot:
             all_actions += self.army.run_schedule()
             members = {m["name"] for m in (self.humans.ally or {}).get("members", []) if not m.get("bot")}
             map_pop = {int(k): v.get("pop") for k, v in self.raid.data.get("villages", {}).items()}
-            all_actions += self.army.strikes(seen, self.role_of, self.coords, plan, self.client.user, members, map_pop,
+            all_actions += self.army.strikes(seen, self.coords, plan, self.client.user, members, map_pop,
                                              war_champ=self.champions.war_champion)
         except (requests.RequestException, GameError, ValueError, KeyError, TypeError) as e:
             log.warning("army failed: %s", e)
@@ -951,9 +964,9 @@ class Bot:
                                                            wonder_villages(self.humans.ally))
                 if not self.dry_run:
                     self.roles.set_guardian(guardian)
-                all_actions += self.champions.step(seen, self.role_of, self.coords, self.phase, self.capital, guardian)
+                all_actions += self.champions.step(seen, self.mil_role, self.coords, self.phase, self.capital, guardian)
                 for v in seen:
-                    if self.role_of.get(v["id"]) != "army":
+                    if self.mil_role.get(v["id"]) != "army":
                         continue
                     from . import combat as _combat
                     offence = {u: v["state"]["troops"].get(u, 0) for u in _combat.offence_units(self.tribe)}
