@@ -20,6 +20,7 @@ def check(what, good, shown=""):
 
 RES = ("wood", "clay", "iron", "crop")
 pl = planmod.validate({})
+pl["army"]["cavalry_share"] = 0.4   # the cases below were worked out with 0.4; the plan says 0.45 since step 6
 tmp = pathlib.Path(tempfile.mkdtemp())
 
 def village(amount, cap=664000, prod=8000, crop_prod=None, buildings=None, troops=None, attacks=0, gold=500):

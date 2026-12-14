@@ -399,6 +399,21 @@ def parse_own_uid(html):
     return None
 
 
+def parse_profile_villages(html):
+    """Village ids (wref) in a profile page's village list, in page order."""
+    soup = _soup(html)
+    links = [a for div in soup.select("div.tz-prof-vname") for a in div.find_all("a", href=re.compile(r"karte\.php\?d=\d+"))]
+    if not links:
+        table = soup.find("table", id="villages")
+        links = table.find_all("a", href=re.compile(r"karte\.php\?d=\d+")) if table else []
+    out = []
+    for a in links:
+        wref = int(re.search(r"d=(\d+)", a["href"]).group(1))
+        if wref not in out:
+            out.append(wref)
+    return out
+
+
 def parse_capital(html):
     """Village id (wref) of the capital from a profile page's village list, or None."""
     soup = _soup(html)

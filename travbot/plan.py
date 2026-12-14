@@ -1,8 +1,12 @@
 """The strategy plan: what the rules engine aims for.
 
-The built-in DEFAULT_PLAN is always available. A plan file (written by the AI advisor,
-or by hand) overrides it while it is fresh; stale, missing or invalid files fall back to
-the default, so the bot never depends on the advisor being online.
+DEFAULT_PLAN is the plan: fixed rules (strategy reset, 2026-12-13, step 6). Until then the local AI model
+wrote a plan file per bot every hour, about 35 numbers and a building list, and its numbers were timid: keep
+75-93 % of storage, armies of 300-1,500, four or five villages. The numbers below are the ones the doctrine
+asks for. A plan file written by the model ("source": "llm:...") is no longer read. A plan file written by
+hand ("source": "manual...") still overrides the numbers for that bot until it is removed.
+
+The model's job now is the alliance's objective and the daily review: travbot/strategist.py.
 """
 import json
 import logging
@@ -19,16 +23,19 @@ SYSTEM_ACCOUNTS = ("Admin", "Multihunter", "Taskmaster", "Natars", "Nature", "Su
 
 DEFAULT_PLAN = {
     # relative priority of each resource when choosing which field to upgrade
-    "resource_weights": {"wood": 1.0, "clay": 1.0, "iron": 1.0, "crop": 0.8},
-    "field_max_level": 10,
-    # keep net crop (production after upkeep) at least this much per hour
-    "min_net_crop": 5,
+    "resource_weights": {"wood": 1.0, "clay": 1.0, "iron": 1.1, "crop": 1.0},
+    "field_max_level": 20,
+    # keep net crop (production after upkeep) at least this much per hour (rules.crop_first_below raises it
+    # to a tenth of the other fields' output)
+    "min_net_crop": 30,
     # grow warehouse/granary when a resource would fill up within this many hours
     "storage_buffer_hours": 4,
     # save resources for the top-priority item if it is affordable within this many hours
     # (cheaper items may only go ahead if they delay it by at most ~10 minutes)
-    "save_up_hours": 2,
-    # village buildings, in priority order: reach each level before moving on
+    "save_up_hours": 4,
+    # village buildings, in priority order: reach each level before moving on. The village's role
+    # (travbot/roles.py) puts its own in front. The ladder goes to 20: the building queue is the first place
+    # the income goes, and higher Barracks and Stables are what let the troop queues take the rest.
     "building_targets": [
         {"name": "Main Building", "level": 3},
         {"name": "Cranny", "level": 3},
@@ -44,10 +51,45 @@ DEFAULT_PLAN = {
         {"name": "Main Building", "level": 10},
         {"name": "Residence", "level": 10},
         {"name": "Cranny", "level": 6},
+        {"name": "Marketplace", "level": 5},
+        {"name": "Warehouse", "level": 10},
+        {"name": "Granary", "level": 10},
+        {"name": "Barracks", "level": 5},
+        {"name": "Academy", "level": 5},
+        {"name": "Blacksmith", "level": 3},
+        {"name": "Stable", "level": 5},
+        {"name": "Town Hall", "level": 5},
+        {"name": "Marketplace", "level": 10},
+        {"name": "Palisade", "level": 10},
+        {"name": "Barracks", "level": 10},
+        {"name": "Stable", "level": 10},
+        {"name": "Academy", "level": 10},
+        {"name": "Armoury", "level": 5},
+        {"name": "Town Hall", "level": 10},
+        {"name": "Main Building", "level": 15},
+        {"name": "Blacksmith", "level": 10},
+        {"name": "Armoury", "level": 10},
+        {"name": "Barracks", "level": 15},
+        {"name": "Stable", "level": 15},
+        {"name": "Marketplace", "level": 15},
+        {"name": "Town Hall", "level": 15},
+        {"name": "Workshop", "level": 5},
+        {"name": "Main Building", "level": 20},
+        {"name": "Barracks", "level": 20},
+        {"name": "Stable", "level": 20},
+        {"name": "Academy", "level": 15},
+        {"name": "Blacksmith", "level": 20},
+        {"name": "Armoury", "level": 20},
+        {"name": "Town Hall", "level": 20},
+        {"name": "Palisade", "level": 20},
+        {"name": "Marketplace", "level": 20},
+        {"name": "Warehouse", "level": 20},
+        {"name": "Granary", "level": 20},
     ],
     "defense": {
-        # basic defensive unit (no research needed) to keep in each village
-        "unit_target": 20,
+        # defenders of each of the two kinds (combat.defender_pair) every village keeps at least; what is left
+        # over after building goes into more of them (Bot._spend_surplus)
+        "unit_target": 200,
         # share of current resources the bot may spend on troops per tick
         "budget_share": 0.25,
         # share it may spend while an attack is incoming
@@ -55,11 +97,11 @@ DEFAULT_PLAN = {
         # send defenders to own/allied villages with incoming attacks (reinforcement, never attack)
         "reinforce": True,
         # defenders that always stay home in the sending village
-        "reinforce_keep": 20,
+        "reinforce_keep": 40,
         # share of the defenders above reinforce_keep that may go, per attacked village
         "reinforce_share": 0.5,
         # only villages within this many tiles of the attacked one send help
-        "reinforce_radius": 30,   # new players spawn further out as the world ages (about 2.4 x days at 3x); 15 missed them after day 10
+        "reinforce_radius": 45,   # new players spawn further out as the world ages (about 2.4 x days at 3x); 15 missed them after day 10
         # also reinforce human alliance members (humans.py), with a note to them
         "reinforce_humans": True,
         # Archery Range skirmishers (anti-archer defence) to keep in each village. Only on
@@ -69,9 +111,9 @@ DEFAULT_PLAN = {
     },
     "expansion": {
         "enabled": True,
-        "max_villages": 8,
+        "max_villages": 12,
         # how far (tiles) to look for a free valley around the settling village
-        "search_radius": 8,
+        "search_radius": 13,
         # prefer valleys with at least this many croplands (6 = normal 4-4-4-6)
         "min_crop_fields": 6,
         # skip valleys within this many tiles of an allied bot's village or settling target
@@ -81,14 +123,14 @@ DEFAULT_PLAN = {
         # spend village gold on "Finish now" (priced by time left: 25 for 1 h, 100 for 8 h, 700 for 7 days)
         "finish_now": True,
         # never pay more than this for one job
-        "max_finish_price": 120,
+        "max_finish_price": 150,
         # only finish a job that saves at least this many minutes per gold (good value: ~4.5-11 h left)
         "min_minutes_per_gold": 4,
         # gold every village keeps (the capital also keeps what its bonus renewals need, worked out from the
         # bonuses running and the gold it mines; capital_reserve is no longer used, 2026-11-24)
-        "reserve": 200,
+        "reserve": 400,
         "capital_reserve": 0,
-        "max_per_tick": 2,
+        "max_per_tick": 3,
         # the capital keeps +25% production running on the weakest resources (1,000 gold for 7 days, Town Center),
         # renewing it in its last bonus_renew_hours
         "production_bonus": True,
@@ -148,7 +190,7 @@ DEFAULT_PLAN = {
         # rich villages ship surplus resources to young ones through the Marketplace
         "enabled": True,
         # a village producing less than this share of the richest one counts as young
-        "young_ratio": 0.35,
+        "young_ratio": 0.4,
         # the donor never goes below this share of its storage in any resource
         "donor_keep_share": 0.3,
         # fill the young village's storage up to this share
@@ -170,9 +212,9 @@ DEFAULT_PLAN = {
         # the attack army in the army village (travbot/army.py); size grows with the world's phase
         # (growth x1, relics x2, wonder x3); rams for walls, catapults from the relics phase (Etruscans only)
         "enabled": True,
-        "unit_target": 150,
+        "unit_target": 600,
         "budget_share": 0.3,
-        "cavalry_share": 0.4,
+        "cavalry_share": 0.45,
         "ram_share": 0.06,
         "catapult_share": 0.08,
         "scouts": 10,
@@ -232,6 +274,7 @@ RESOURCES = ("wood", "clay", "iron", "crop")
 
 
 MIN_MAX_VILLAGES = 12
+FIXED = "fixed rules"   # the plan source shown when no hand-written plan file is in force
 
 
 def _num(raw, key, lo, hi, cast=float):
@@ -385,22 +428,24 @@ def _section(raw, plan, name, bools, nums):
 
 
 def load(path, max_age_hours):
-    """Return (plan, source) where source is 'file (...)' or 'default (<reason>)'."""
+    """Return (plan, source): the fixed rules, or a hand-written plan file over them.
+    `max_age_hours` applies to a file that is neither the model's nor marked "manual" (a test plan)."""
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return validate({}), "default (no plan file)"
+        return validate({}), FIXED
     except (OSError, ValueError) as e:
-        log.warning("plan file unreadable, using default: %s", e)
-        return validate({}), "default (plan file unreadable)"
+        log.warning("plan file unreadable, using the fixed rules: %s", e)
+        return validate({}), FIXED + " (plan file unreadable)"
 
+    source = str(raw.get("source", "")) if isinstance(raw, dict) else ""
+    if source.startswith("llm"):
+        return validate({}), FIXED   # the model no longer sets the numbers (2026-12-13); its old file is ignored
     created = raw.get("created") if isinstance(raw, dict) else None
     if not isinstance(created, (int, float)):
-        return validate({}), "default (plan file has no 'created' time)"
+        return validate({}), FIXED + " (plan file has no 'created' time)"
     age_h = (time.time() - created) / 3600
-    # a hand-written plan ("source": "manual...") stays in force until replaced, so the bot
-    # keeps following it while the advisor PC is offline
-    manual = str(raw.get("source", "")).startswith("manual")
-    if age_h > max_age_hours and not manual:
-        return validate({}), f"default (plan file is {age_h:.1f}h old)"
+    # a hand-written plan ("source": "manual...") stays in force until it is removed
+    if age_h > max_age_hours and not source.startswith("manual"):
+        return validate({}), FIXED + f" (plan file is {age_h:.1f}h old)"
     return validate(raw), f"file ({raw.get('source', 'unknown')}, {age_h:.1f}h old)"

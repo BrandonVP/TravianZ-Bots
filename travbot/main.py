@@ -5,17 +5,18 @@ Environment:
   TRAVBOT_STATE_DIR           folder with bot-account.json, plan.json, status.json, bot.log (default ./state);
                               every sibling folder state-* with a bot-account.json is another bot account,
                               run in its own thread (its own plan, logs and status page /b/<name>)
-  TRAVBOT_PLAN_MAX_AGE_HOURS  plan.json older than this is ignored (default 6)
+  TRAVBOT_PLAN_MAX_AGE_HOURS  a hand-written plan.json older than this is ignored unless its source says
+                              "manual" (default 6); the model's old plan files are never read (travbot/plan.py)
   TRAVBOT_MAX_ACTIONS         build orders per village per tick at most (default 6)
-  TRAVBOT_OLLAMA_URL          Ollama for the advisor (default http://192.168.68.87:11434; empty disables)
+  TRAVBOT_OLLAMA_URL          Ollama for the model's jobs: the alliance's objective, the daily review
+                              (travbot/strategist.py) and letters (default http://192.168.68.87:11434; empty disables)
   TRAVBOT_MAIL_AI             1 = bots answer players' letters and thank for resources with the model (travbot/mailer.py)
   TRAVBOT_MAIL_MODELS         models for letters (default: TRAVBOT_ADVISOR_MODELS) - a small fast one is enough
   TRAVBOT_IDLE_URL            idle check (default http://192.168.68.87:8911/idle.json; empty = always-on Ollama server)
   TRAVBOT_OLLAMA_YIELD        1 = skip a review while Ollama has another model loaded (default); 0 = shared server, just ask
   TRAVBOT_ADVISOR_MODELS      comma-separated, tried in order (default gemma4:26b,ornith:9b); "strata" = the Strata
                               server (travbot/llm.py: TRAVBOT_STRATA_URL, key in secrets/strata_key)
-  TRAVBOT_ADVISOR_INTERVAL_MIN  minutes between successful reviews (default 60)
-  TRAVBOT_ADVISOR_RETRY_MIN     minutes between attempts while the PC is busy (default 10)
+  (TRAVBOT_ADVISOR_INTERVAL_MIN and TRAVBOT_ADVISOR_RETRY_MIN are no longer used: the model writes no plans.)
   TRAVBOT_WEB_PORT            status page port inside the container (default 8080; 0 disables)
 """
 import argparse
@@ -33,7 +34,7 @@ import requests
 
 from .names import display
 from . import plan as planmod
-from . import combat, guard, rules, scoreboard, units, web
+from . import combat, guard, rules, scoreboard, strategist, units, web
 from .advisor import Advisor
 from .mailer import Mailer
 from .client import GameClient, GameError, WorldNotOpen, tile_id
@@ -1315,6 +1316,9 @@ def _owned(account, village):
     return village if village.startswith(f"{account}'s") else f"{account}'s {village}"
 
 
+STRATEGIST_CLEAR_S = 15 * 60   # the model is not asked when a timed send is due this soon
+
+
 def run_bot(state_dir, args, ready):
     """The loop for one account (runs in its own thread, named after the account)."""
     account = json.loads((state_dir / "bot-account.json").read_text(encoding="utf-8"))
@@ -1362,7 +1366,6 @@ def run_bot(state_dir, args, ready):
         mailer.requests = Requests(bot, ollama_url, [m.strip() for m in mail_models.split(",") if m.strip()])
     ready.set()
 
-    force_advice = args.advise_now
     history = []
     world_over_logged = False
     prestart_logged = False
@@ -1424,14 +1427,21 @@ def run_bot(state_dir, args, ready):
             mailer.tick()
 
         if advisor and status and not args.dry_run:
+            # the model's jobs (travbot/strategist.py): the alliance's main enemy and the daily review. Never
+            # while a timed wave of a joint strike is near: an answer can take minutes.
             try:
-                msg = advisor.maybe_run(status, plan, force=force_advice)
-            except Exception:  # the advisor must never stop the bot
-                log.exception("advisor crashed")
-                msg = None
-            if msg:
-                log.info("%s", msg)
-            force_advice = False
+                due = bot.army.next_departure()
+                if due is None or due - time.time() > STRATEGIST_CLEAR_S:
+                    root = state_dir.parent
+                    hostile = bot.hostiles.active(plan["counter"]["hostile_days"])
+                    for line in strategist.maybe_run(
+                            root, sorted(d for d in root.glob("state*") if (d / "bot-account.json").is_file()),
+                            account["user"], plan["counter"]["min_player_pop"],
+                            {p["name"]: p.get("attacks", 0) for p in hostile.values()},
+                            advisor.ask, advisor.pc_idle, client.player_villages, bot.hostiles.alliance):
+                        log.info("%s", line)
+            except Exception:  # the model must never stop the bot
+                log.exception("strategist crashed")
         if args.once:
             return
         time.sleep(sleep)
@@ -1460,7 +1470,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--once", action="store_true", help="run a single tick and exit")
     ap.add_argument("--dry-run", action="store_true", help="decide but don't place orders")
-    ap.add_argument("--advise-now", action="store_true", help="ask the advisor after the first tick, skipping the idle check")
+    ap.add_argument("--advise-now", action="store_true", help="no longer used (the model writes no plans)")
     ap.add_argument("--only", help="run only this account (folder name, e.g. state-roman)")
     args = ap.parse_args()
 

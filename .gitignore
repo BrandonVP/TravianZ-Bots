@@ -15,6 +15,11 @@ hostiles.json
 scoreboard.json
 ops.json
 ops.tmp
+objectives.json
+objectives.tmp
+review.json
+review.tmp
+reviews.jsonl
 scoreboard.tmp
 scoreboard-history.jsonl
 

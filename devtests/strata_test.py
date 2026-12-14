@@ -1,6 +1,7 @@
 """Side-by-side test of the AI calls through travbot/llm.py on the DEV game (dry run, nothing is sent or saved):
    TRAVBOT_TEST_MODELS=strata,gemma4:26b python -m devtests.strata_test state-teuton
-Per model: an advisor plan from the bot's real status, an AI letter (invite), and two members' letters read into
+Per model: the main enemy question (travbot/strategist.py; the model writes no plans since 2026-12-13), an AI
+letter (invite), and two members' letters read into
 requests plus the reply written for one. Prints timings and results; the plan goes through plan.validate."""
 import json, logging, os, pathlib, sys, time
 logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
@@ -37,12 +38,19 @@ for model in [m.strip() for m in os.environ.get("TRAVBOT_TEST_MODELS", "strata")
     adv = Advisor(url, "", [model], d, 0, 0, tribe=bot.tribe, yield_to_others=False)
     t = time.time()
     try:
-        raw = adv._ask(model, status, plan)
-        clean = planmod.validate(raw)
-        print(f"PLAN {time.time() - t:.0f}s, keys {sorted(clean)}\n  notes: {str(raw.get('notes', ''))[:400]}")
-        print("  build/troops:", json.dumps({k: clean[k] for k in ("build", "troops") if k in clean})[:600])
+        from travbot import strategist
+        board = {"day": bot.day, "rows": [
+            {"name": acc["user"], "uid": 1, "alliance": "TEST", "bot": True, "villages": 3, "pop": 1100,
+             "troops": 800, "attack": 40000, "defence": 30000},
+            {"name": "Raider", "uid": 2, "alliance": "OTHER", "bot": False, "villages": 5, "pop": 1900,
+             "attack_points": 2500, "defence_points": 2800, "seen": {"troops": 2000, "attack": 130000}},
+            {"name": "Builder", "uid": 3, "alliance": "OTHER", "bot": False, "villages": 6, "pop": 3400,
+             "attack_points": 0, "defence_points": 0}]}
+        cands = strategist.candidates(board, "TEST", 500, {"Raider": 6})
+        answer = adv.ask(*strategist.objective_prompt("TEST", board, cands, []))
+        print(f"OBJECTIVE {time.time() - t:.0f}s: {strategist.choose(cands, answer, None, time.time())}")
     except Exception as e:
-        print(f"PLAN failed after {time.time() - t:.0f}s: {type(e).__name__}: {e}")
+        print(f"OBJECTIVE failed after {time.time() - t:.0f}s: {type(e).__name__}: {e}")
     t = time.time()
     out = adv.letter("invite", {"me": acc["user"], "alliance": "Legio Test", "tag": "LGT", "to": "Brandon"})
     print(f"LETTER {time.time() - t:.0f}s: {out}")

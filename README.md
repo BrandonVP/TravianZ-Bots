@@ -2,8 +2,8 @@
 
 Computer players for the [TravianZ redesign fork](https://github.com/BrandonVP/TravianZ) (branch `live`). Each bot plays
 an ordinary account through the game's normal web pages - no database access, the game decides everything.
-A rules engine does the playing; a local AI model (Ollama) rewrites the **plan** it follows when the PC is idle,
-and writes the bots' in-game letters.
+A rules engine does the playing, by fixed rules (`travbot/plan.py`). A local AI model chooses each alliance's
+main enemy, writes a daily review of the bots' play, and writes their in-game letters.
 
 Running here: **AIBot** (Gauls), **AIRoman** (Romans) and **AITeuton** (Teutons), allied as *The Accord*.
 
@@ -17,7 +17,10 @@ Status page: **http://192.168.68.205:8090/** (refreshes every minute; also `/sta
 | `travbot/client.py` | login, re-login, village switching, upgrade/construct/train/found-village requests (1 s apart) |
 | `travbot/rules.py` | pure decision logic: what to build, how many troops, save-up checks |
 | `travbot/expand.py` | settlers, scanning for free valleys, founding villages |
-| `travbot/advisor.py` | idle check + Ollama call that writes `state/plan.json` |
+| `travbot/advisor.py` | idle check + the call to the AI model (letters, and the questions of `strategist.py`) |
+| `travbot/strategist.py` | the model's jobs: each alliance's main enemy (`objectives.json`) and the daily review (`review.json`) |
+| `travbot/scoreboard.py` | hourly board of every bot next to every human player (`scoreboard.json`, page `/scoreboard`) |
+| `travbot/ops.py` | joint strikes: the alliance's bots land their waves seconds apart (`ops.json`) |
 | `travbot/web.py` | status page |
 | `travbot/main.py` | one thread per account, the loop over its villages |
 | `travbot/diplomacy.py` | alliance: found / invite / accept at the Embassy, letters |
@@ -30,7 +33,7 @@ Status page: **http://192.168.68.205:8090/** (refreshes every minute; also `/sta
 | `travbot/wonder.py` | resources and troops for members' Wonder and relic villages |
 | `state*/bot-account.json` | bot login (keep private - all `state*` folders are git-ignored) |
 | `state*/diplomacy.json` | alliance role (founder or member) |
-| `state/plan.json` | current plan (from the AI or by hand); AI plans are ignored when older than 6 h, a plan with `"source": "manual ..."` stays in force until replaced |
+| `state/plan.json` | optional plan written by hand over the fixed rules: `"source": "manual ..."` stays in force until removed. Plan files the AI wrote before 13 Dec 2026 (`"source": "llm:..."`) are ignored |
 | `state/status.json`, `advisor.json`, `expansion.json`, `bot.log` | runtime state |
 
 ## Each round, per village
@@ -167,14 +170,22 @@ AIRoman and AITeuton (again after a day if they have not joined), writing each a
 written by the local AI model when the advisor PC is idle, otherwise from templates. Progress:
 `state*/diplomacy_state.json`.
 
-## AI advisor
+## The AI model
 
-After a round, at most every `TRAVBOT_ADVISOR_INTERVAL_MIN` (live: 240) minutes: with `TRAVBOT_IDLE_URL` set,
-ask that PC whether it is idle; with `TRAVBOT_OLLAMA_YIELD=1` skip while another Ollama model is loaded (live: 0,
-the RTX server is shared). Then send a summary of all villages, the world phase, roles, the hostile list and the
-alliance's Wonder/relic villages to the models in `TRAVBOT_ADVISOR_MODELS` (live: `gemma4:26b,qwen3:14b` on
-the main TrueNAS) with a JSON schema. The validated reply becomes
-`state/plan.json`; the model is unloaded right after answering. Any failure just keeps the current plan.
+Until 13 Dec 2026 the model wrote a plan per bot (about 35 numbers and a building list). The numbers are fixed
+rules now: `DEFAULT_PLAN` in `travbot/plan.py`. The model has two jobs (`travbot/strategist.py`), done by
+whichever bot comes by first:
+
+- **Main enemy**, every six hours per alliance: one human player from a list the rules make (other alliances,
+  500 population or more, never a bot), or nobody. The alliance's bots then scout all his villages, strike
+  when the battle calculator says the strike wins, and gather for a joint strike when one bot is not enough.
+  Without an answer the rules choose: the last choice for a day, else the player who attacked the alliance most.
+- **Daily review**, once per world day: what went wrong and what to look at, from the scoreboard. It changes
+  nothing in the game. On the status page at `/scoreboard`.
+
+With `TRAVBOT_IDLE_URL` set the bot first asks that PC whether it is idle; with `TRAVBOT_OLLAMA_YIELD=1` it
+skips while another Ollama model is loaded. Models: `TRAVBOT_ADVISOR_MODELS`, tried in order (`strata` = the
+Strata server, `travbot/llm.py`). Any failure only means no answer this time.
 
 ## Setup
 

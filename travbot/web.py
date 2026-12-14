@@ -117,8 +117,15 @@ def _raid_html(r):
 def render(state_dir, name="AIBot", nav=""):
     e = html.escape
     status = _read_json(state_dir / "status.json")
-    plan = _read_json(state_dir / "plan.json") or {}
-    adv = _read_json(state_dir / "advisor.json") or {}
+    from . import plan as planmod, strategist
+    plan, _source = planmod.load(state_dir / "plan.json", 6)
+    enemy = None
+    if status and status.get("account"):
+        enemy = strategist.main_enemy(state_dir.parent, status["account"])
+    enemy_text = "nobody"
+    if enemy:
+        n = len(enemy["villages"])
+        enemy_text = html.escape(enemy["name"]) + " (%d village%s known)" % (n, "" if n == 1 else "s")
     if not status or "villages" not in status:
         body = '<p class="muted">No status yet - the bot has not finished its first round.</p>'
     else:
@@ -138,9 +145,9 @@ def render(state_dir, name="AIBot", nav=""):
             f'<div class="sub">Updated {_ago(status["updated"])} &middot; next round in ~{status["next_tick_in"] // 60} min'
             f' &middot; plan: {e(status["plan_source"])}</div>'
             f'<div class="grid">{villages}</div><div class="grid" style="margin-top:14px">'
-            f'<div class="card"><h2>AI advisor</h2><p>Last plan {_ago(adv.get("last_success"))}'
-            f'{" by " + e(adv["last_model"]) if adv.get("last_model") else ""}; last attempt {_ago(adv.get("last_attempt"))}.</p>'
-            f'<div class="notes">{e(plan.get("notes") or "No AI notes yet.")}</div>'
+            f'<div class="card"><h2>Plan</h2><p>The numbers are fixed rules. The AI model chooses the alliance\'s '
+            f'main enemy and writes the daily review (see the scoreboard).</p>'
+            f'<div class="notes">Main enemy: {enemy_text}</div>'
             f'<h3>Building targets</h3><div>{targets}</div><h3>Expansion</h3><ul>{exp_html}</ul>'
             f'<h3>Raids</h3>{_raid_html(status.get("raid"))}</div>'
             f'<div class="card"><h2>Recent actions</h2><table>{actions}</table></div>'
@@ -156,7 +163,7 @@ def render(state_dir, name="AIBot", nav=""):
 
 def render_scoreboard(root, nav=""):
     """/scoreboard: every bot next to every human player (travbot/scoreboard.py)."""
-    from . import scoreboard
+    from . import scoreboard, strategist
     e = html.escape
     board = _read_json(root / "scoreboard.json")
     if not board:
@@ -195,6 +202,17 @@ def render_scoreboard(root, nav=""):
             or '<li class="ok">none</li>'
         best = board.get("best_human")
         t = board["totals"]
+        review = _read_json(root / "review.json")
+        review_html = '<p class="muted">No review yet - the AI model writes one a day, after the day\'s first scoreboard.</p>'
+        if review:
+            def points(key):
+                return "".join(f"<li>{e(p)}</li>" for p in review.get(key) or []) or '<li class="muted">nothing</li>'
+            review_html = (f'<p><b>{e(review.get("headline") or "")}</b></p><h3>What went wrong</h3>'
+                           f'<ul>{points("went_wrong")}</ul><h3>What to look at next</h3><ul>{points("do_next")}</ul>'
+                           f'<p class="muted">Written by the AI model for day {review.get("day")}, '
+                           f'{_ago(review.get("time"))}. It only reads the numbers on this page.</p>')
+        objectives = "".join(f"<li><b>{e(a)}</b>: {e(text)}</li>" for a, text in strategist.objectives_summary(root)) \
+            or '<li class="muted">none chosen yet</li>'
         body = (
             f'<div class="sub">Day {board.get("day") or "?"} &middot; updated {_ago(board["time"])}'
             f'{" &middot; changes since day " + str(before["day"]) if before else ""}'
@@ -202,7 +220,9 @@ def render_scoreboard(root, nav=""):
             f' &middot; {t["bots"]["count"]} bots: {t["bots"]["villages"]} villages, {t["bots"]["pop"]:,} population,'
             f' {t["bots"]["troops"]:,} troops &middot; {t["humans"]["count"]} humans: {t["humans"]["villages"]} villages,'
             f' {t["humans"]["pop"]:,} population</div>'
-            f'<div class="card"><h2>Gaps, worst first</h2><ul>{gaps}</ul></div>'
+            f'<div class="grid"><div class="card"><h2>Daily review</h2>{review_html}</div>'
+            f'<div class="card"><h2>Objectives</h2><ul>{objectives}</ul>'
+            f'<h2 style="margin-top:14px">Gaps, worst first</h2><ul>{gaps}</ul></div></div>'
             f'<div class="card" style="margin-top:14px;overflow-x:auto"><h2>Players by population</h2><table>'
             f'<tr class="muted"><td></td><td>Player</td><td>Alliance</td><td class="num">Villages</td>'
             f'<td class="num">Population</td><td class="num">Attack points</td><td class="num">Defence points</td>'

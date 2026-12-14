@@ -36,7 +36,7 @@ import logging
 import math
 import time
 
-from . import combat, rules, units
+from . import combat, rules, strategist, units
 from .ops import Ops
 from .unitstats import STATS
 
@@ -301,10 +301,20 @@ class Army:
             return []
         now = time.time()
         hostile = self.hostiles.active(cfg["hostile_days"], now)
+        level = {uid: self.hostiles.level(p, now) for uid, p in hostile.items()}
+        self.threat = max(level.values(), default=0)
+        # the alliance's main enemy (travbot/strategist.py) is answered like a player who attacked more than
+        # once, whether or not he attacked lately: all his villages, the whole army, bigger scouting parties
+        enemy = strategist.main_enemy(self.path.parent.parent, me, now) if cfg.get("objectives", True) else None
+        attacked = dict(level)   # how often each really attacked (the main enemy's level is raised below)
+        if enemy and enemy["name"] not in self.hostiles.bots and enemy["name"] not in self.hostiles.members:
+            uid = enemy["uid"]
+            p = hostile.get(uid) or {"name": enemy["name"], "villages": {}, "victims": {},
+                                     "force": self.hostiles.forces().get(uid)}
+            hostile[uid] = {**p, "villages": {**enemy["villages"], **p["villages"]}}
+            level[uid] = max(level.get(uid, 0), 1)
         if not hostile:
             return []
-        level = {uid: self.hostiles.level(p, now) for uid, p in hostile.items()}
-        self.threat = max(level.values())
         step = cfg["repeat_strikes_step"]
         per_bot = cfg["per_bot_per_day"] + step * self.threat
         if len(self.hostiles.strikes_since(now - 86400, bot=me)) >= per_bot:
@@ -401,7 +411,8 @@ class Army:
                 champ = war_champ(v["id"]) if war_champ else None   # the war champion marches along when home
                 acts = self._send(v, x, y, 3, slots, f"strike back at {p['name']}'s village ({x}|{y})"
                                   + (" with the war champion" if champ else "")
-                                  + (f" - attacked us {lvl + 1} times" if lvl else ""), champ_id=champ)
+                                  + (f" - attacked us {attacked[uid] + 1} times" if attacked.get(uid)
+                                     else " - the alliance's main enemy" if lvl else ""), champ_id=champ)
                 if acts:
                     actions += acts
                     if not self.dry_run:

@@ -136,6 +136,14 @@ class GameClient:
                 # (have, needed for the next village) from the culture points card on the same page, or None
                 "cp": parse.parse_culture_points(html)}
 
+    def player_villages(self, uid):
+        """{wref: [x, y]} of a player's villages, from their profile page (one page read)."""
+        out = {}
+        for wref in parse.parse_profile_villages(self.get(f"spieler.php?uid={int(uid)}")):
+            row, col = divmod(wref - 1, WORLD_MAX * 2 + 1)
+            out[str(wref)] = [col - WORLD_MAX, WORLD_MAX - row]
+        return out
+
     def capital_id(self):
         """Village id of the capital (from the own profile), or None."""
         uid = parse.parse_own_uid(self.get("dorf1.php"))
