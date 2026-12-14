@@ -5,6 +5,12 @@ Steps per village (one small step per tick, so the bot never hammers the server)
 2. scan nearby map tiles a few per tick for free valleys, remembering results;
 3. when 3 settlers are home, send them to the best valley found (needs Rally Point, 750 of each
    resource and enough culture points; the game decides, the bot just retries later).
+
+Settlers the village cannot pay for yet are noted in `Expansion.wanted` (2026-12-13): the village saves for
+them ahead of fields, buildings and troops, and a richer village of the account ships what is missing
+(Bot.village_tick, Bot.share). Until then every bot sat at two villages for a week: the second village had
+its Residence 10 and enough culture points, but with a small storage and a low income it spent everything
+on fields, and the capital kept its stock.
 """
 import json
 import logging
@@ -18,6 +24,8 @@ log = logging.getLogger(__name__)
 TILES_PER_TICK = 12
 SETTLERS_NEEDED = 3
 SEND_RETRY_S = 30 * 60
+FOUND_COST = 750          # of each resource, taken when the settlers leave
+RESOURCES = ("wood", "clay", "iron", "crop")
 
 
 def _ring(cx, cy, radius):
@@ -30,6 +38,9 @@ def _ring(cx, cy, radius):
 class Expansion:
     def __init__(self, state_dir):
         self.path = state_dir / "expansion.json"
+        # village id -> {"cost": price of one settler, "count": settlers still to pay for}; set by step()
+        # when the game offers settlers here and the village cannot afford them all yet
+        self.wanted = {}
 
     def _load(self):
         try:
@@ -45,10 +56,12 @@ class Expansion:
     def step(self, client, vid, coords, state, plan, tribe, village_count, reserved, avoid=()):
         """Do at most one expansion step for the current village. Returns a log message or None.
 
-        `reserved` is the save-up reservation (dict with "cost") or None; settler training respects it.
+        `reserved` is the village's save-up reservation; settlers no longer wait for it (in a village with
+        Residence 10 it is a field or a building, and the settlers come first).
         `avoid`: (x, y) of allied villages and their settling targets; valleys within
         expansion.ally_buffer tiles of them are left to the allies.
         """
+        self.wanted.pop(vid, None)
         exp = plan["expansion"]
         if not exp["enabled"] or village_count >= exp["max_villages"]:
             return None
@@ -81,15 +94,20 @@ class Expansion:
             training = page["training"].get(settler, 0)
             unit = page["units"].get(settler)
             need = SETTLERS_NEEDED - home - training
-            if need <= 0 or unit is None or unit["max"] < 1:
-                return msg  # already training, or can't afford one yet (or no expansion slot)
-            if reserved and rules.delays_reserved(reserved["cost"], rules.stock(state), unit["cost"]):
-                return msg
-            count = min(need, unit["max"])
+            if need <= 0 or unit is None:
+                return msg  # already training, or the game offers no settlers here (no expansion slot)
+            count = min(need, max(0, unit["max"]))
+            if count < need and unit.get("cost") and self._culture_ok(state):
+                self.wanted[vid] = {"cost": unit["cost"], "count": need - count}
+            if count < 1:
+                return msg  # can't afford one yet
             client.train(slot, settler, count)
             return f"train {count} settler(s) in Residence (slot {slot})"
 
         # 3. send settlers to the best known valley
+        if any(state["resources"][k]["amount"] < FOUND_COST for k in RESOURCES):
+            # the founding itself costs resources: keep them (and have them shipped in) like the settlers
+            self.wanted[vid] = {"cost": {k: FOUND_COST for k in RESOURCES}, "count": 0}
         if time.time() - vs.get("last_send_attempt", 0) < SEND_RETRY_S:
             return None
         bad = set(vs["bad"])
@@ -120,6 +138,21 @@ class Expansion:
         vs["sent"] = {"wref": target["wref"], "x": target["x"], "y": target["y"], "time": int(time.time())}
         self._save(data)
         return f"sent settlers to found a village at ({target['x']}|{target['y']}) fields {target['fields']}"
+
+    @staticmethod
+    def _culture_ok(state):
+        """False only when the village page shows too few culture points for the next village."""
+        cp = state.get("cp")
+        return not cp or cp[0] >= cp[1]
+
+    def settler_stock(self, vid, state):
+        """Resources the village should hold to pay for its missing settlers and the founding: {kind: amount},
+        each capped at the storage. None when no settlers are wanted here."""
+        w = self.wanted.get(vid)
+        if not w:
+            return None
+        return {k: min(state["resources"][k]["cap"], w["cost"].get(k, 0) * w["count"] + FOUND_COST)
+                for k in RESOURCES}
 
     def summary(self):
         data = self._load()

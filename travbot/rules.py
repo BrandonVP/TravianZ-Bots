@@ -303,14 +303,16 @@ def is_young(state, richest_production, share_plan):
     return total_production(state) < share_plan["young_ratio"] * richest_production
 
 
-def shipment(donor, recipient, merchants, carry, share_plan, reserved_cost=None):
+def shipment(donor, recipient, merchants, carry, share_plan, reserved_cost=None, upto=None):
     """Resources to ship from donor to recipient: fills the recipient's storage up to `fill_to`,
     never takes the donor below `donor_keep_share` of its capacity (or below what it saves for),
-    and fits the free merchants. Returns {"wood","clay","iron","crop"} or None if not worth it."""
+    and fits the free merchants. Returns {"wood","clay","iron","crop"} or None if not worth it.
+    `upto` ({kind: amount}) replaces `fill_to`: the recipient is topped up to these amounts."""
     room, spare = {}, {}
     for k in ("wood", "clay", "iron", "crop"):
         r = recipient["resources"][k]
-        room[k] = max(0, int(share_plan["fill_to"] * r["cap"]) - r["amount"])
+        goal = int(share_plan["fill_to"] * r["cap"]) if upto is None else min(r["cap"], upto.get(k, 0))
+        room[k] = max(0, goal - r["amount"])
         d = donor["resources"][k]
         keep = max(int(share_plan["donor_keep_share"] * d["cap"]), (reserved_cost or {}).get(k, 0))
         spare[k] = max(0, d["amount"] - keep)

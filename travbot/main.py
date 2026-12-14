@@ -56,6 +56,8 @@ MIN_SLEEP, MAX_SLEEP, IDLE_SLEEP, ERROR_SLEEP = 60, 15 * 60, 10 * 60, 120
 PRESTART_SLEEP = 60          # before the world opens: try again every minute, so the bots start right at launch
 WORLD_OVER_SLEEP = 30 * 60   # once the world is won: look again every 30 min (a reset brings a new world)
 ATTACK_SLEEP = 120  # check more often while an attack is incoming
+SETTLER_WAIT_MAX_S = 6 * 3600   # look again at least this often while a village saves for settlers
+SETTLER_MIN_SHIPMENT = 300      # smallest shipment worth sending to a village that waits for settlers
 SETTLE_CP_SHARE = 0.75  # a later village starts its Residence at this share of the next village's culture points
 REINFORCE_COOLDOWN_S = 3600  # one round of help per attacked village per hour
 REINFORCE_NOTE_S = 6 * 3600   # the "help is on the way" letter: once per attacked village per 6 hours
@@ -400,6 +402,14 @@ class Bot:
                 if self.role_of.get(v["id"]) == "army" and v not in young and v["x"] is not None \
                         and not st["incoming"]["attacks"] and fill < sp["fill_to"] * 0.5:
                     young.append(v)
+        # a village that waits for settlers gets what they cost from the others (2026-12-13), whatever the plan's
+        # shares say: the donor keeps only what it saves for itself. It comes first, before the young villages.
+        settling = {}
+        for v in villages:
+            upto = self.expansion.settler_stock(v["id"], v["state"])
+            if upto and v["x"] is not None and not v["state"]["incoming"]["attacks"]:
+                settling[v["id"]] = upto
+        young = [v for v in villages if v["id"] in settling] + [v for v in young if v["id"] not in settling]
         donors = sorted((v for v in villages if v not in young and rules.find_slot(v["state"], "Marketplace")),
                         key=lambda v: -rules.total_production(v["state"]))
         if sp["allies"]:  # young villages of the allied bots (not while they are being attacked)
@@ -414,6 +424,9 @@ class Bot:
         actions = []
         for r in young:
             rsp = {**sp, "donor_keep_share": max(sp["donor_keep_share"], sp["ally_keep_share"])} if r.get("ally") else sp
+            upto = None if r.get("ally") else settling.get(r["id"])
+            if upto:
+                rsp = {**sp, "donor_keep_share": 0, "min_shipment": min(sp["min_shipment"], SETTLER_MIN_SHIPMENT)}
             wref = r["id"]
             # what the young village will hold once this tick's shipments arrive (the next donor tops up the rest)
             r = {**r, "state": {**r["state"], "resources": {k: dict(v) for k, v in r["state"]["resources"].items()}}}
@@ -427,13 +440,13 @@ class Bot:
                     continue  # no free merchants, or a shipment to this village is already on its way
                 state = self.client.village()
                 ship = rules.shipment(state, r["state"], m["merchants"], m["carry"], rsp,
-                                      (d.get("reserved") or {}).get("cost"))
+                                      (d.get("reserved") or {}).get("cost"), upto)
                 if not ship:
                     continue
                 log.info("[%s] %ssend %s to %s (%s|%s): %s", d["name"],
                          "[dry-run] " if self.dry_run else "",
                          ", ".join(f"{k} {n}" for k, n in ship.items() if n), r["name"], r["x"], r["y"],
-                         "young allied village" if r.get("ally") else
+                         "young allied village" if r.get("ally") else "for its settlers" if upto else
                          "army village" if self.role_of.get(r["id"]) == "army" else "young village")
                 ok = True if self.dry_run else self.client.send_resources(slot, r["x"], r["y"], ship)
                 if not ok:
@@ -688,7 +701,9 @@ class Bot:
             except (requests.RequestException, GameError, ValueError, KeyError) as e:
                 log.warning("[%s] production bonus failed: %s", self.vname, e)
         try:
-            if self._npc(vid, state, plan, actions, capital, self._settle(state, plan, capital, village_count)) \
+            # a village that waits for settlers keeps its stock for them: no NPC trade for a field
+            if vid not in self.expansion.wanted \
+                    and self._npc(vid, state, plan, actions, capital, self._settle(state, plan, capital, village_count)) \
                     and not self.dry_run:
                 state = self.client.village()
         except (requests.RequestException, GameError, ValueError, KeyError) as e:
@@ -708,6 +723,12 @@ class Bot:
             if note:
                 log.info("[%s] %s", self.vname, note)
                 state = self.client.village()
+            # settlers the village cannot pay for yet go before fields, buildings and troops
+            want = self.expansion.wanted.get(vid)
+            if want:
+                eta = min(rules.seconds_until_affordable(want["cost"], rules.stock(state)), SETTLER_WAIT_MAX_S)
+                reserved = {"name": "settlers", "slot": None, "cost": want["cost"], "eta": eta}
+                waits.append(eta)
 
         # spare gold finishes long jobs first, so their build slot can take a new order right away
         if self._spend_gold(vid, state, plan, actions, capital) and not self.dry_run:
