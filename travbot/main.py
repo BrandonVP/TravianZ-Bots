@@ -810,6 +810,9 @@ class Bot:
         r = plan["raid"]
         if not r["enabled"]:
             return []
+        # the big human players (scoreboard) may be raided when nobody is home; never a bot of either alliance
+        r = {**r, "bots": self.hostiles.bots,
+             "big_players": scoreboard.big_humans(self.state_dir.parent, plan["counter"]["min_player_pop"])}
         book, now, actions = self.raid, time.time(), []
         me = self.client.user
         ally_names = {a.get("account") for a in self.allies if a.get("account")}
@@ -1103,6 +1106,11 @@ class Bot:
     def tick(self, plan):
         """One round over all villages. Returns (status_villages, actions, sleep_seconds)."""
         task_actions = []
+        try:  # timed sends first, to the second: a wave of a joint strike must not wait for the round
+            task_actions += self.army.run_due()
+            self.army.save()
+        except (requests.RequestException, GameError, ValueError, KeyError, TypeError) as e:
+            log.warning("timed sends failed: %s", e)
         try:  # finished tasks first: the rewards land in the first village and can be spent this round
             for key, paid in self.client.claim_tasks(self.dry_run):
                 log.info("task reward %s: %s", key, paid or "claimed")
@@ -1233,6 +1241,7 @@ class Bot:
             all_actions += self.army.strikes(seen, self.coords, plan, self.client.user, members, map_pop,
                                              war_champ=self.champions.war_champion,
                                              map_villages=self.raid.data.get("villages", {}))
+            self.army.joint(seen, self.coords, plan, self.client.user)   # the alliance's joint strikes (ops.py)
         except (requests.RequestException, GameError, ValueError, KeyError, TypeError) as e:
             log.warning("army failed: %s", e)
         try:
@@ -1264,6 +1273,11 @@ class Bot:
         nxt = self.army.next_departure()
         if nxt is not None:
             soon.append(max(15, nxt - time.time() - 30))
+        try:  # while the alliance gathers for a joint strike: a round at least every five minutes
+            if self.hostiles.alliance is not None and self.army.ops.open(self.hostiles.alliance):
+                soon.append(300)
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
         if self.diplomacy:
             try:
                 msg = self.diplomacy.step(self.client, seen, self.dry_run)

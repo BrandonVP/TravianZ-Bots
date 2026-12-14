@@ -37,6 +37,7 @@ import math
 import time
 
 from . import combat, rules, units
+from .ops import Ops
 from .unitstats import STATS
 
 log = logging.getLogger("travbot")
@@ -46,6 +47,11 @@ PER_VILLAGE_CAP = 250        # attack units per village the bot owns, whatever t
 SCOUT_WAIT_S = 3 * 3600      # a scouting run without a report after this long counts as lost
 SCOUT_RETRY_S = 30 * 60      # scouts that died are followed by a bigger party after this
 STRIKE_RETRY_S = 6 * 3600    # a target that was too strong / refused is looked at again after this
+EXACT_LEAD_S = 4             # a wave of a joint strike is sent this many seconds before its departure time ...
+EXACT_LATE_S = 30            # ... and not at all once it is this late (it would land alone)
+HOLD_S = 10 * 60             # a timed send due within this long is waited for instead of starting a round
+WAVE_MIN_SHARE = 0.7         # a wave leaves only with at least this share of the attack it pledged
+JOINT_MIN_ATTACK = 2000      # smaller armies are not pledged to a joint strike
 
 
 def _load(path, default):
@@ -64,8 +70,9 @@ class Army:
         self.path = state_dir / "army.json"
         self.data = _load(self.path, {})
         for k, v in (("scouted", {}), ("scouting", {}), ("skip", {}), ("schedule", []), ("seen_reports", []),
-                     ("log", []), ("scout_fail", {})):
+                     ("log", []), ("scout_fail", {}), ("ops", [])):
             self.data.setdefault(k, v)
+        self.ops = Ops(state_dir.parent)   # joint strikes of the alliance's bots (travbot/ops.py)
         self.upgrades_checked = 0.0
         self.threat = 0   # highest level among the alliance's hostile players (set by strikes(), 0 = none repeat)
 
@@ -312,12 +319,15 @@ class Army:
         def home(v):
             troops = v["state"]["troops"]
             return {u: troops[u] for u in combat.offence_units(self.tribe) if troops.get(u, 0) > 0}
+        held = self.ops.held(self.hostiles.alliance, me, now) if cfg.get("joint", True) else {}
         for v in sorted(villages, key=lambda v: -sum(combat.attack_power(home(v)))):
             c = coords.get(v["id"])
             st = v["state"]
             offence = home(v)
             if not offence or not c or st["incoming"]["attacks"] or not rules.find_slot(st, "Rally Point"):
                 continue
+            if v["id"] in held:
+                offence = {}   # pledged to a joint strike: the army stays home for it; scouting goes on
             rams = st["troops"].get(combat.unit_id(self.tribe, 7), 0)
             scouts_home = st["troops"].get(scout, 0) if scout else 0
             targets = []
@@ -380,6 +390,10 @@ class Army:
                     self._note(f"{p['name']}'s village ({x}|{y}) is too strong to strike now "
                                f"(defence ~{int(need / cfg['margin'])}, our attack {inf + cav})")
                     self.data["skip"][key] = now + STRIKE_RETRY_S
+                    # too strong for one bot: the alliance's bots gather for a joint strike (travbot/ops.py)
+                    if cfg.get("joint", True) and expect and not self.dry_run \
+                            and self.ops.propose(self.hostiles.alliance, uid, p["name"], wref, x, y, expect, me, now):
+                        self._note(f"proposed a joint strike on {p['name']}'s village ({x}|{y})")
                     continue
                 slots = {combat.slot_of(u): n for u, n in force.items()}
                 if rams:
@@ -437,7 +451,8 @@ class Army:
     # --- timed sends (requests from letters) -----------------------------------------------------------
 
     def schedule(self, entry):
-        """entry: {"depart", "vid", "vname", "x", "y", "c", "slots", "what", "for"} (slots: {form slot: n})."""
+        """entry: {"depart", "vid", "vname", "x", "y", "c", "slots", "what", "for"} (slots: {form slot: n}).
+        "exact": True (a wave of a joint strike): sent within seconds of "depart", with what is at home then."""
         self.data["schedule"].append(entry)
 
     def next_departure(self):
@@ -446,18 +461,123 @@ class Army:
     def run_schedule(self):
         now, actions, keep = time.time(), [], []
         for e in self.data["schedule"]:
-            if e["depart"] > now + 20:
+            if e["depart"] > now + (EXACT_LEAD_S if e.get("exact") else 20):
                 keep.append(e)
                 continue
-            if now - e["depart"] > 600:
+            if now - e["depart"] > (EXACT_LATE_S if e.get("exact") else 600):
                 self._note(f"missed the departure for {e['what']} (bot was busy)")
                 continue
             v = {"id": e["vid"], "name": e["vname"]}
-            actions += self._send(v, e["x"], e["y"], e["c"], {int(k): n for k, n in e["slots"].items()}, e["what"],
-                                  champion=e.get("champion", False), ctar1=e.get("ctar1"))
+            slots = {int(k): n for k, n in e["slots"].items()}
+            if e.get("exact"):
+                slots = self._at_home(v, slots)
+                if slots is None:
+                    self._note(f"{e['what']}: too few of the pledged troops are at home, the wave stays")
+                    continue
+            sent = self._send(v, e["x"], e["y"], e["c"], slots, e["what"],
+                              champion=e.get("champion", False), ctar1=e.get("ctar1"))
+            actions += sent
+            if sent and e.get("uid") and not self.dry_run:
+                self.hostiles.note_strike(e["uid"], e.get("bot"), e.get("wref"),
+                                          {combat.unit_id(self.tribe, s): n for s, n in slots.items()}, now)
         self.data["schedule"] = keep
         return actions
 
+    def run_due(self, hold_s=None):
+        """The timed sends that are due. When one is due within `hold_s`, wait for it here instead of starting
+        a round: a round takes minutes and would run past the second a joint strike has to leave at."""
+        hold_s = HOLD_S if hold_s is None else hold_s
+        actions, until = [], time.time() + 2 * hold_s
+        while True:
+            actions += self.run_schedule()
+            nxt = self.next_departure()
+            now = time.time()
+            if nxt is None or nxt - now > hold_s or now > until:
+                return actions
+            time.sleep(max(0.5, min(nxt - now - EXACT_LEAD_S, 20)))
+
+    def _at_home(self, v, slots):
+        """`slots` cut down to what stands in the village now (a raid may have taken some since the pledge);
+        None when less than WAVE_MIN_SHARE of the pledged attack is left."""
+        if self.dry_run:
+            return slots
+        if v["id"] is not None:
+            self.c.select_village(v["id"])
+        troops = self.c.village()["troops"]
+        cut = {s: min(n, troops.get(combat.unit_id(self.tribe, s), 0)) for s, n in slots.items()}
+        cut = {s: n for s, n in cut.items() if n > 0}
+
+        def attack(sl):
+            return sum(combat.attack_power({combat.unit_id(self.tribe, s): n for s, n in sl.items()}))
+        return cut if cut and attack(cut) >= WAVE_MIN_SHARE * attack(slots) else None
+
+    # --- joint strikes (travbot/ops.py) ----------------------------------------------------------------
+
+    def joint(self, villages, coords, plan, me):
+        """This bot's part in the alliance's joint strikes: pledge the strongest army in range to every
+        operation that is gathering, let the calculator decide, and schedule this bot's wave of one that goes."""
+        cfg = plan["counter"]
+        if not cfg["enabled"] or not cfg.get("joint", True) or self.hostiles.alliance is None or self.dry_run:
+            return
+        now = time.time()
+        for op in self.ops.open(self.hostiles.alliance, now):
+            if op["state"] == "gathering":
+                self.ops.pledge(op["id"], me, self._pledge(op, villages, coords, cfg, now), now)
+                op = self.ops.decide(op["id"], cfg["margin"], now) or op
+                if op["state"] == "go":
+                    r = op["result"]
+                    self._note(f"joint strike on {op['name']}'s village ({op['x']}|{op['y']}) goes: "
+                               f"{len(op['waves'])} waves from {', '.join(w['bot'] for w in op['waves'])}, landing "
+                               f"{time.strftime('%H:%M:%S', time.localtime(op['land']))}; expected loss "
+                               f"{r['our_loss']:,} against {r['their_loss']:,}")
+            if op["state"] == "go" and op["id"] not in self.data["ops"]:
+                self.data["ops"].append(op["id"])
+                self.data["ops"] = self.data["ops"][-50:]
+                for w in op["waves"]:
+                    if w["bot"] != me:
+                        continue
+                    self.schedule({"depart": w["depart"], "vid": w["vid"], "vname": w["vname"], "x": op["x"],
+                                   "y": op["y"], "c": 3, "slots": w["slots"], "exact": True, "for": "joint",
+                                   "uid": op["uid"], "wref": op["wref"], "bot": me,
+                                   "what": f"joint strike on {op['name']}'s village ({op['x']}|{op['y']})"})
+                    self._note(f"my wave for the joint strike on {op['name']}'s village leaves "
+                               f"{time.strftime('%H:%M:%S', time.localtime(w['depart']))}")
+
+    def _pledge(self, op, villages, coords, cfg, now):
+        """The attack troops of this bot's strongest village in range of the operation, with rams, and the
+        travel time the game gives for them; None when it has nothing to send."""
+        def home(v):
+            troops = v["state"]["troops"]
+            return {u: troops[u] for u in combat.offence_units(self.tribe) if troops.get(u, 0) > 0}
+        best = None
+        held = self.ops.held(self.hostiles.alliance, self.c.user, now)
+        for v in villages:
+            c, st = coords.get(v["id"]), v["state"]
+            force = home(v)
+            if not force or not c or st["incoming"]["attacks"] or not rules.find_slot(st, "Rally Point"):
+                continue
+            if held.get(v["id"], op["id"]) != op["id"]:
+                continue   # this army is promised to another operation
+            if math.hypot(op["x"] - c[0], op["y"] - c[1]) > cfg["radius"]:
+                continue
+            a = sum(combat.attack_power(force))
+            if best is None or a > best[0]:
+                best = (a, v, force)
+        if best is None or best[0] < JOINT_MIN_ATTACK:
+            return None
+        _, v, force = best
+        slots = {combat.slot_of(u): n for u, n in force.items()}
+        rams = v["state"]["troops"].get(combat.unit_id(self.tribe, 7), 0)
+        if rams:
+            slots[7] = min(rams, max(1, sum(force.values()) // 15))
+        if v["id"] is not None:
+            self.c.select_village(v["id"])
+        r = self.c.send_army(op["x"], op["y"], 3, slots, probe=True)
+        if not r.get("ok") or not r.get("travel"):
+            return None
+        return {"vid": v["id"], "vname": v["name"], "force": force, "slots": slots, "travel": r["travel"]}
+
     def summary(self):
+        joint = self.ops.summary(self.hostiles.alliance) if self.hostiles and self.hostiles.alliance is not None else []
         return {"scouted": len(self.data["scouted"]), "scheduled": len(self.data["schedule"]),
-                "log": self.data["log"][-8:]}
+                "log": self.data["log"][-8:], "joint": joint}

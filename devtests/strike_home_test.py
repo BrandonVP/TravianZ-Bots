@@ -154,7 +154,7 @@ assert army.strikes(villages(), coords, plan, "AIBot", {"Brandon"}, pop) == []  
 c9, army9 = bot("state-x", north, "AIx")
 army9.data["scouted"]["900"] = {"time": now - 60, "def_troops": {defender: 5000}, "info": ""}
 assert army9.strikes(villages(), coords, plan, "AIx", set(), pop) == [] and not c9.sent
-assert "too strong" in army9.data["log"][-1]["text"]
+assert any("too strong" in e["text"] for e in army9.data["log"][-2:])
 
 # the second strike of the day is another bot's; there is no third
 c2, army2 = bot("state-roman", north2, "AIRoman")

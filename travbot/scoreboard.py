@@ -128,7 +128,8 @@ def build(rankings, bots, forces, day, now):
     mine = [r for r in rows if r["bot"]]
     best = max(humans, key=lambda r: (r["pop"], r["villages"]), default=None)
     most_villages = max(humans, key=lambda r: r["villages"], default=None)
-    threat = max((r for r in humans if r.get("seen")), key=lambda r: r["seen"]["attack"], default=None)
+    shown = [r for r in humans if r.get("seen")]
+    threat = max(shown, key=lambda r: r["seen"]["attack"], default=None)
     gaps = []
 
     def gap(weight, bot, text):
@@ -145,10 +146,13 @@ def build(rankings, bots, forces, day, now):
         if r["banked_hours"] is not None and r["banked_hours"] > BANKED_HOURS:
             gap(r["banked_hours"] / BANKED_HOURS, r["name"],
                 f"holds {r['banked_hours']:.0f} hours of income in storage ({r['stock']:,})")
-        if threat and r["defence"] < threat["seen"]["attack"]:
-            gap(1 + (1 - r["defence"] / threat["seen"]["attack"]), r["name"],
-                f"defence {r['defence']:,} with every troop at home, {threat['name']} has shown "
-                f"{threat['seen']['attack']:,} attack")
+        # the strongest army shown by a player who is not in this bot's own alliance
+        foe = max((h for h in shown if not r["alliance"] or h["alliance"] != r["alliance"]),
+                  key=lambda h: h["seen"]["attack"], default=None)
+        if foe and r["defence"] < foe["seen"]["attack"]:
+            gap(1 + (1 - r["defence"] / foe["seen"]["attack"]), r["name"],
+                f"defence {r['defence']:,} with every troop at home, {foe['name']} has shown "
+                f"{foe['seen']['attack']:,} attack")
     gaps.sort(key=lambda g: -g["weight"])
 
     def total(group, key):
@@ -160,6 +164,19 @@ def build(rankings, bots, forces, day, now):
                                 "troops": total(mine, "troops")},
                        "humans": {"count": len(humans), "villages": total(humans, "villages"),
                                   "pop": total(humans, "pop")}}}
+
+
+def big_humans(root, floor, max_age_s=6 * 3600, now=None):
+    """Names of the human players whose villages together have at least `floor` population, from the latest
+    board (empty when there is none or it is old). These are the players the bots may raid and strike
+    (Brandon 2026-12-13: more aggressive towards human players, but the small ones are left alone)."""
+    try:
+        board = json.loads((root / "scoreboard.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    if not board or (now or time.time()) - board.get("time", 0) > max_age_s:
+        return set()
+    return {r["name"] for r in board.get("rows", []) if not r.get("bot") and (r.get("pop") or 0) >= floor}
 
 
 def history_line(board):

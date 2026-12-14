@@ -5,8 +5,10 @@ Targets, in order of preference, within `raid.radius` tiles of the raiding villa
   1. inactive players: a village whose population has not changed for `raid.inactive_days`
   2. empty oases: unoccupied, no animals (checked on the tile, at most once per `rescout_hours`)
   3. the admin farm accounts (`raid.farm_accounts`): only after scouting shows no defenders at home
-Never: own villages, the allied bots, the own alliance, `raid.exclude` accounts (admins, Natars,
-Nature), and active players (`raid.active_players` is off).
+Never: own villages, the bots of either alliance, the own alliance, `raid.exclude` accounts (admins, Natars,
+Nature), and active players (`raid.active_players` is off) - except, since 2026-12-13, the big human players
+of other alliances (`big_players`: 500 population and more, from the scoreboard): they are scouted every
+ACTIVE_RESCOUT_H and raided while the scouts find no defenders at home.
 
 Players' villages are scouted before the first raid (farms: every `rescout_hours`); troops at home
 mark the target "defended" for `block_days`. A raid with losses blocks the target for `block_days`,
@@ -31,6 +33,7 @@ SCOUTS = {1: 4, 2: 14, 3: 23}
 DAY = 86400
 POOR_HAUL = 0.1             # a raid bringing back less than this share of what it could carry ...
 POOR_HAUL_WAIT_H = 24       # ... keeps that bot away this long
+ACTIVE_RESCOUT_H = 6        # an active player's village is looked at again this often before it is raided
 
 # Raids by every bot in this process (main.py runs each account in its own thread): target -> (time, book).
 # Without it two bots raided the same inactive village one after the other and the second came back empty.
@@ -130,11 +133,13 @@ class RaidBook:
             return None
         if own_alliance and v.get("alliance") == own_alliance:
             return None
+        if owner in cfg.get("bots", ()):
+            return None   # the bots do not fight each other, whichever alliance they are in
         if owner in cfg["farm_accounts"]:
             return "farm"
         if now - v["since"] >= cfg["inactive_days"] * DAY:
             return "inactive"
-        return "active" if cfg["active_players"] else None
+        return "active" if cfg["active_players"] or owner in cfg.get("big_players", ()) else None
 
     def plan_raids(self, origin, cfg, me, ally_names, own_alliance, now=None):
         """Targets for the village at `origin` (x, y), best first: [{"key", "x", "y", "kind", "action"}]
@@ -161,7 +166,8 @@ class RaidBook:
                 action = "raid"
             else:
                 scouted = t.get("scouted", 0)
-                stale = kind == "farm" and now - scouted > cfg["rescout_hours"] * 3600
+                stale = (kind == "farm" and now - scouted > cfg["rescout_hours"] * 3600) \
+                    or (kind == "active" and now - scouted > ACTIVE_RESCOUT_H * 3600)
                 if not scouted or stale:
                     action = "scout"
                 elif t.get("defended"):

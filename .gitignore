@@ -13,6 +13,8 @@ sentry/
 RESTART
 hostiles.json
 scoreboard.json
+ops.json
+ops.tmp
 scoreboard.tmp
 scoreboard-history.jsonl
 

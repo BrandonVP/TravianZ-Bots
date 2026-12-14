@@ -71,7 +71,9 @@ army_home = {3: 276, 7: 18, 4: 12}
 c, a = setup("a", FORCE, {})
 acts = a.strikes(village(dict(army_home)), coords, plan, "AIRoman", set(), POP, map_villages=MAPV)
 check("scouts saw an empty village, his army is known: NO strike", c.sent == [] and acts == [], c.sent)
-check("  and the log says why", "too strong" in a.data["log"][-1]["text"], a.data["log"][-1]["text"])
+check("  and the log says why, and that a joint strike is proposed instead",
+      "too strong" in a.data["log"][-2]["text"] and "proposed a joint strike" in a.data["log"][-1]["text"],
+      [e["text"] for e in a.data["log"][-2:]])
 
 c, a = setup("b", None, {})
 a.strikes(village(dict(army_home)), coords, plan, "AIRoman", set(), POP, map_villages=MAPV)

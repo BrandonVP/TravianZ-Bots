@@ -1,0 +1,223 @@
+"""Joint strikes: the alliance's bots hit one village in waves that land seconds apart (strategy reset step 5,
+2026-12-13).
+
+Until now every bot struck alone, and only when its own army beat the defence with a margin. Against a player
+whose army is bigger than any one bot's that never happens: on 13 Dec Phoenixmod's ~2,050 troops defended with
+about 155,000 while the best bot attacked with 100,000, so each bot noted "too strong to strike now" and he
+farmed the North twice in an evening. Armies cannot be merged in this game - every wave fights the whole defence
+on its own - but waves that land together wear it down before he can react: a wave that loses still kills
+(attack / defence) ^ 1.5 of the defenders, and the next wave meets what is left.
+
+How it runs (shared file ops.json next to the state folders; every bot thread reads and writes it under a lock):
+  1. A bot whose strike is "too strong" proposes an operation on that village, with the defenders it expects
+     (what the scouts saw and the army that player last showed, combat.expected_defenders).
+  2. For GATHER_S every bot of that alliance pledges, each round, the attack troops of its strongest village in
+     range, with the travel time the game gives for them.
+  3. decide() plays the waves through the calculator, in the order that costs least. The operation goes when
+     the defenders end up dead and the alliance loses no more (in resources) than MAX_LOSS_RATIO of what they
+     lose. Only the waves that are needed are sent.
+  4. The landing time is the longest march plus GO_BUFFER_S, so every bot has had a round to see it. Each bot
+     schedules its departure for landing minus its own march (Army.schedule, sent to the second by
+     Army.run_due). Waves land WAVE_GAP_S apart.
+A gathering that never reaches "go" ends after OP_MAX_AGE_S; the village is then left alone for COOLDOWN_S.
+"""
+import json
+import threading
+import time
+
+from . import combat
+from .unitstats import STATS
+
+_LOCK = threading.Lock()
+GATHER_S = 20 * 60         # pledges are collected at least this long (a bot's round comes at most every 15 min)
+PLEDGE_MAX_AGE_S = 30 * 60   # a pledge not renewed for this long no longer counts
+OP_MAX_AGE_S = 3 * 3600    # a gathering that has not gone by then is called off
+GO_BUFFER_S = 30 * 60      # from "go" to the first departure: every bot gets a round to schedule its wave
+WAVE_GAP_S = 3             # seconds between two waves landing
+COOLDOWN_S = 12 * 3600     # after an operation (gone or called off) the village is not proposed again this long
+MAX_LOSS_RATIO = 1.5       # go only if the alliance loses at most this much per resource the defender loses
+                           # (ten bots make ten times a player's income: an even trade and worse still pays)
+MAX_WAVES = 8
+KEEP_S = 3 * 86400         # finished operations are kept this long (the cooldown and the status page read them)
+
+
+def value(troops):
+    """Resources it cost to train {unit id: n}."""
+    total = 0
+    for u, n in troops.items():
+        s = STATS.get(int(u))
+        if s and n > 0:
+            total += n * (s["wood"] + s["clay"] + s["iron"] + s["crop"])
+    return total
+
+
+def simulate(waves, defenders, margin=1.0, wall=0):
+    """Play `waves` ([{unit id: n}], in landing order) against `defenders` ({unit id: n}), whose defence is
+    taken `margin` times as strong as the stats say (walls and upgrades are not known).
+    Returns {"won": the defenders are dead, "used": waves needed, "our_loss", "their_loss"} (losses in
+    resources; their loss is counted on the real numbers, not the margin)."""
+    alive = 1.0                       # share of the defenders still standing
+    worth = value(defenders)
+    our = 0.0
+    for i, wave in enumerate(waves):
+        dfn = {int(u): n * alive * margin for u, n in defenders.items()}
+        b = combat.battle({int(u): n for u, n in wave.items()}, dfn, wall)
+        if b["win"]:
+            our += value(wave) * b["att_loss"]
+            return {"won": True, "used": i + 1, "our_loss": int(our), "their_loss": int(worth)}
+        our += value(wave)
+        alive *= 1.0 - b["def_loss"]
+    return {"won": False, "used": len(waves), "our_loss": int(our), "their_loss": int(worth * (1 - alive))}
+
+
+def best_order(pledges, defenders, margin=1.0):
+    """The landing order of `pledges` ([{"bot", "force", ...}]) that kills the defenders at the lowest cost:
+    weakest first (the strongest army survives) or strongest first. Returns (ordered pledges that are needed,
+    simulate() result) or (None, result of the better failed try)."""
+    def attack(p):
+        return sum(combat.attack_power({int(u): n for u, n in p["force"].items()}))
+    ranked = sorted(pledges, key=lambda p: (-attack(p), p["bot"]))[:MAX_WAVES]
+    best = None
+    for order in (list(reversed(ranked)), ranked):
+        res = simulate([p["force"] for p in order], defenders, margin)
+        if res["won"]:
+            cand = (order[:res["used"]], res)
+            if best is None or not best[1]["won"] or res["our_loss"] < best[1]["our_loss"]:
+                best = cand
+        elif best is None:
+            best = (None, res)
+    return best if best else (None, {"won": False, "used": 0, "our_loss": 0, "their_loss": 0})
+
+
+class Ops:
+    def __init__(self, root):
+        self.path = root / "ops.json"
+
+    def _load(self):
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(data.get("ops"), list):
+                return data
+        except (OSError, ValueError, AttributeError):
+            pass
+        return {"ops": [], "next_id": 1}
+
+    def _save(self, data):
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+        tmp.replace(self.path)
+
+    @staticmethod
+    def _age(data, now):
+        """Close what is over: gatherings that never went, operations that have landed."""
+        for op in data["ops"]:
+            if op["state"] == "gathering" and now - op["created"] > OP_MAX_AGE_S:
+                op.update(state="off", ended=now, why="not enough attack pledged in time")
+            elif op["state"] == "go" and now > op["land"] + 600:
+                op.update(state="done", ended=now)
+        data["ops"] = [op for op in data["ops"] if op["state"] in ("gathering", "go") or now - op.get("ended", now) < KEEP_S]
+
+    def propose(self, alliance, uid, name, wref, x, y, defenders, by, now=None):
+        """Start gathering for a strike on this village unless one is open or just over. Returns the
+        operation when a new one was started, else None."""
+        now = now or time.time()
+        with _LOCK:
+            data = self._load()
+            self._age(data, now)
+            for op in data["ops"]:
+                if op["alliance"] == str(alliance) and op["wref"] == int(wref) and (
+                        op["state"] in ("gathering", "go") or now - op.get("ended", 0) < COOLDOWN_S):
+                    return None
+            op = {"id": data["next_id"], "alliance": str(alliance), "uid": uid, "name": name, "wref": int(wref),
+                  "x": x, "y": y, "defenders": {str(u): n for u, n in defenders.items()}, "by": by,
+                  "created": now, "state": "gathering", "pledges": {}}
+            data["next_id"] += 1
+            data["ops"].append(op)
+            self._save(data)
+            return op
+
+    def open(self, alliance, now=None):
+        """The alliance's operations that are gathering or under way."""
+        now = now or time.time()
+        with _LOCK:
+            data = self._load()
+            before = json.dumps(data)
+            self._age(data, now)
+            if json.dumps(data) != before:
+                self._save(data)
+            return [op for op in data["ops"] if op["alliance"] == str(alliance) and op["state"] in ("gathering", "go")]
+
+    def all(self):
+        return self._load()["ops"]
+
+    def pledge(self, op_id, bot, pledge, now=None):
+        """Set (or with pledge=None withdraw) a bot's pledge on a gathering operation:
+        {"vid", "vname", "force": {unit id: n}, "slots": {form slot: n}, "travel": seconds}."""
+        now = now or time.time()
+        with _LOCK:
+            data = self._load()
+            for op in data["ops"]:
+                if op["id"] == op_id and op["state"] == "gathering":
+                    if pledge is None:
+                        op["pledges"].pop(bot, None)
+                    else:
+                        op["pledges"][bot] = {**pledge, "bot": bot, "time": now,
+                                              "force": {str(u): n for u, n in pledge["force"].items()},
+                                              "slots": {str(s): n for s, n in pledge["slots"].items()}}
+                    self._save(data)
+                    return True
+        return False
+
+    def held(self, alliance, bot, now=None):
+        """{village id: operation id} of the villages whose attack troops this bot has pledged to an operation
+        that is gathering, or committed to one that has not left yet. They stay at home until then."""
+        now = now or time.time()
+        out = {}
+        for op in self._load()["ops"]:
+            if op["alliance"] != str(alliance):
+                continue
+            if op["state"] == "gathering" and bot in op["pledges"] \
+                    and now - op["pledges"][bot]["time"] <= PLEDGE_MAX_AGE_S:
+                out[op["pledges"][bot]["vid"]] = op["id"]
+            elif op["state"] == "go":
+                for w in op["waves"]:
+                    if w["bot"] == bot and w["depart"] > now - 60:
+                        out[w["vid"]] = op["id"]
+        return out
+
+    def decide(self, op_id, margin, now=None):
+        """Once the gathering time is over: go if the pledged waves kill the defenders at an acceptable price.
+        Returns the operation (state "go" with "land" and "waves" when it goes)."""
+        now = now or time.time()
+        with _LOCK:
+            data = self._load()
+            op = next((o for o in data["ops"] if o["id"] == op_id), None)
+            if op is None or op["state"] != "gathering" or now - op["created"] < GATHER_S:
+                return op
+            fresh = [p for p in op["pledges"].values() if now - p["time"] <= PLEDGE_MAX_AGE_S and p.get("travel")]
+            order, res = best_order(fresh, op["defenders"], margin)
+            op["last_try"] = {"time": now, "pledges": len(fresh), **res}
+            if order and res["our_loss"] <= MAX_LOSS_RATIO * res["their_loss"]:
+                land = now + max(p["travel"] for p in order) + GO_BUFFER_S
+                op.update(state="go", land=land, result=res, waves=[
+                    {"bot": p["bot"], "vid": p["vid"], "vname": p["vname"], "slots": p["slots"], "force": p["force"],
+                     "travel": p["travel"], "land": land + i * WAVE_GAP_S,
+                     "depart": land + i * WAVE_GAP_S - p["travel"]} for i, p in enumerate(order)])
+            self._save(data)
+            return op
+
+    def summary(self, alliance, now=None):
+        """Short lines for the status page and the log."""
+        now = now or time.time()
+        out = []
+        for op in self._load()["ops"]:
+            if op["alliance"] != str(alliance):
+                continue
+            where = f"{op['name']}'s village ({op['x']}|{op['y']})"
+            if op["state"] == "gathering":
+                out.append(f"gathering for {where}: {len(op['pledges'])} bots pledged")
+            elif op["state"] == "go":
+                out.append(f"joint strike on {where}: {len(op['waves'])} waves land in {int((op['land'] - now) // 60)} min")
+            elif op["state"] == "done":
+                out.append(f"joint strike on {where} landed {int((now - op['land']) // 3600)} h ago")
+        return out[-5:]
