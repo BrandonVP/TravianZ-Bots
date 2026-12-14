@@ -1,9 +1,11 @@
 """World clock: which day of the world it is and which phase of the playbook that puts the bots in.
 
 The playbook (plan //TRUENAS/Ai/Claude/plans/2026-11-13-smarter-bots.md, section 1):
-  opening (days 1-4) -> second village (5-9) -> growth (10-39) -> relics (40-79) -> wonder (80+)
+  opening (days 1-4) -> second village (5-9) -> growth (10-29) -> relics (30-49) -> wonder (50+)
 Relics appear on day RELICS_DAY and Wonder villages and building plans on WONDER_DAY (the game's NATARS_SPAWN_TIME
-and NATARS_WW_SPAWN_TIME / NATARS_WW_BUILDING_PLAN_SPAWN_TIME: 40 and 80 since 2026-11-19, were 30 and 50).
+and NATARS_WW_SPAWN_TIME / NATARS_WW_BUILDING_PLAN_SPAWN_TIME: 30 and 50 in the world that began 2026-11-23). The
+defaults here stayed at 40 and 80 from an earlier world until 2026-12-13: the bots would have entered the relics
+phase ten days after the relics appeared and the Wonder phase thirty days late.
 Override with TRAVBOT_RELICS_DAY / TRAVBOT_WONDER_DAY when a world uses other values. The Etruscans attack a
 Wonder by its level, not by day (travbot/wonder.py).
 
@@ -16,8 +18,8 @@ import time
 
 from bs4 import BeautifulSoup
 
-RELICS_DAY = int(os.environ.get("TRAVBOT_RELICS_DAY", "40"))
-WONDER_DAY = int(os.environ.get("TRAVBOT_WONDER_DAY", "80"))
+RELICS_DAY = int(os.environ.get("TRAVBOT_RELICS_DAY", "30"))
+WONDER_DAY = int(os.environ.get("TRAVBOT_WONDER_DAY", "50"))
 PHASES = ((WONDER_DAY, "wonder"), (RELICS_DAY, "relics"), (10, "growth"), (5, "second village"), (1, "opening"))
 CHECK_EVERY_S = 3 * 3600
 

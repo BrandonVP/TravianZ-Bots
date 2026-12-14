@@ -33,7 +33,7 @@ import requests
 
 from .names import display
 from . import plan as planmod
-from . import combat, guard, rules, units, web
+from . import combat, guard, rules, scoreboard, units, web
 from .advisor import Advisor
 from .mailer import Mailer
 from .client import GameClient, GameError, WorldNotOpen, tile_id
@@ -307,7 +307,16 @@ class Bot:
             return
         inf, cav = combat.defender_choices(self.tribe)
         missing = [u for u in dict.fromkeys(inf[:1] + cav[:1]) if u not in offers]
-        if missing:   # the best defender of each kind, when the Academy offers it
+        if mil == "army" or capital:
+            # an attack unit for the Barracks and one for the Stable come first. The Roman bots had no attack
+            # cavalry researched at all on 2026-12-13 (the plan wanted the Cataphract, which needs Academy 15,
+            # and never fell back to the Eques): their level 20 Stables offered scouts only and stood idle.
+            attack = combat.offence_units(self.tribe)
+            for horse in (True, False):
+                kind = [u for u in attack if (u in combat.CAVALRY) == horse]
+                if kind and not any(u in offers for u in kind):
+                    missing = kind + missing
+        if missing:   # one research at a time: the first of these the Academy offers
             self.army._research(state, missing, actions)
         budget = rules.surplus(state, [(reserved or {}).get("cost"), self._build_keep(state, plan),
                                        self._push_keep(vid, state, plan)])
@@ -1264,6 +1273,14 @@ class Bot:
                                         "time": int(time.time())})
             except (requests.RequestException, GameError, ValueError, KeyError) as e:
                 log.warning("diplomacy failed: %s", e)
+        if not self.dry_run:
+            try:  # the hourly scoreboard (travbot/scoreboard.py): whichever bot comes by first writes it
+                root = self.state_dir.parent
+                scoreboard.maybe_refresh(self.client, root,
+                                         sorted(d for d in root.glob("state*") if (d / "bot-account.json").is_file()),
+                                         self.hostiles.forces(), self.day)
+            except Exception:  # the scoreboard must never stop the bot
+                log.exception("scoreboard failed")
         sleep = min(soon) if soon else IDLE_SLEEP
         floor = 15 if nxt is not None and nxt - time.time() < MIN_SLEEP else MIN_SLEEP   # a timed send is near
         sleep = max(floor, min(MAX_SLEEP, sleep)) + random.uniform(0, 20 if floor == MIN_SLEEP else 2)

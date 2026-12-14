@@ -12,6 +12,9 @@ venv/
 sentry/
 RESTART
 hostiles.json
+scoreboard.json
+scoreboard.tmp
+scoreboard-history.jsonl
 
 # the Strata server API key (travbot/llm.py) - never committed
 secrets/

@@ -154,9 +154,73 @@ def render(state_dir, name="AIBot", nav=""):
             f'<div class="card" style="margin-top:14px"><h2>Log</h2><pre>{logs}</pre></div></main></body></html>')
 
 
+def render_scoreboard(root, nav=""):
+    """/scoreboard: every bot next to every human player (travbot/scoreboard.py)."""
+    from . import scoreboard
+    e = html.escape
+    board = _read_json(root / "scoreboard.json")
+    if not board:
+        body = '<p class="muted">No scoreboard yet - the first one is written within an hour of the bots starting.</p>'
+    else:
+        before = (scoreboard.previous(root, board.get("day")) or {})
+        was, was_bot = before.get("players", {}), before.get("bots", {})
+
+        def num(v):
+            return "" if v is None else f"{v:,}"
+
+        def delta(now_v, old_v):
+            if old_v is None or now_v is None or now_v == old_v:
+                return ""
+            return f' <span class="{"ok" if now_v > old_v else "warn"}">{now_v - old_v:+,}</span>'
+        rows = ""
+        for i, r in enumerate(board["rows"], 1):
+            old = was.get(r["name"]) or [None] * 4
+            ob = was_bot.get(r["name"]) or {}
+            seen = r.get("seen") or {}
+            banked = r.get("banked_hours")
+            rows += (
+                f'<tr><td class="num">{i}</td><td>{"<b>" if r["bot"] else ""}{e(r["name"])}{"</b>" if r["bot"] else ""}</td>'
+                f'<td class="muted">{e(r["alliance"] or "-")}</td>'
+                f'<td class="num">{r["villages"]}{delta(r["villages"], old[0])}</td>'
+                f'<td class="num">{num(r["pop"])}{delta(r["pop"], old[1])}</td>'
+                f'<td class="num">{num(r["attack_points"])}</td><td class="num">{num(r["defence_points"])}</td>'
+                f'<td class="num">{num(r.get("troops")) if r["bot"] else (num(seen.get("troops")) + " seen" if seen else "")}'
+                f'{delta(r.get("troops"), ob.get("troops")) if r["bot"] else ""}</td>'
+                f'<td class="num">{num(r.get("attack")) if r["bot"] else num(seen.get("attack"))}</td>'
+                f'<td class="num">{num(r.get("defence"))}</td>'
+                f'<td class="num">{num(r.get("income"))}</td>'
+                f'<td class="num{" warn" if banked and banked > scoreboard.BANKED_HOURS else ""}">'
+                f'{"" if banked is None else f"{banked:.0f} h"}</td></tr>')
+        gaps = "".join(f'<li><b>{e(g["bot"])}</b>: {e(g["text"])}</li>' for g in board["gaps"]) \
+            or '<li class="ok">none</li>'
+        best = board.get("best_human")
+        t = board["totals"]
+        body = (
+            f'<div class="sub">Day {board.get("day") or "?"} &middot; updated {_ago(board["time"])}'
+            f'{" &middot; changes since day " + str(before["day"]) if before else ""}'
+            f'{" &middot; best human: " + e(best["name"]) if best else ""}'
+            f' &middot; {t["bots"]["count"]} bots: {t["bots"]["villages"]} villages, {t["bots"]["pop"]:,} population,'
+            f' {t["bots"]["troops"]:,} troops &middot; {t["humans"]["count"]} humans: {t["humans"]["villages"]} villages,'
+            f' {t["humans"]["pop"]:,} population</div>'
+            f'<div class="card"><h2>Gaps, worst first</h2><ul>{gaps}</ul></div>'
+            f'<div class="card" style="margin-top:14px;overflow-x:auto"><h2>Players by population</h2><table>'
+            f'<tr class="muted"><td></td><td>Player</td><td>Alliance</td><td class="num">Villages</td>'
+            f'<td class="num">Population</td><td class="num">Attack points</td><td class="num">Defence points</td>'
+            f'<td class="num">Troops</td><td class="num">Attack</td><td class="num">Defence</td>'
+            f'<td class="num">Income / h</td><td class="num">In storage</td></tr>{rows}</table>'
+            f'<p class="muted">Bots in bold. Troops, attack, defence, income and storage come from the bots\' own '
+            f'status files; for a human player "seen" is the army last sent at the alliance. In storage: hours of '
+            f'wood, clay and iron income held.</p></div>')
+    return (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            f'<meta name="viewport" content="width=device-width,initial-scale=1">'
+            f'<meta http-equiv="refresh" content="300"><title>Scoreboard</title><style>{CSS}</style></head>'
+            f'<body><main>{nav}<h1>Scoreboard</h1>{body}</main></body></html>')
+
+
 def serve(bots, port):
     """bots: [(name, state_dir)]; the first one is shown at /."""
     by_name = {n.lower(): (n, d) for n, d in bots}
+    root = bots[0][1].parent
 
     def nav(current):
         links = []
@@ -164,7 +228,8 @@ def serve(bots, port):
             href = "/" if i == 0 else f"/b/{n}"
             style = "font-weight:700" if n == current else ""
             links.append(f'<a href="{href}" style="{style}">{html.escape(n)}</a>')
-        return f'<div class="sub">Bots: {" &middot; ".join(links)}</div>' if len(bots) > 1 else ""
+        board = f'<a href="/scoreboard" style="{"font-weight:700" if current == "scoreboard" else ""}">Scoreboard</a>'
+        return f'<div class="sub">{board} &middot; Bots: {" &middot; ".join(links)}</div>'
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -182,6 +247,16 @@ def serve(bots, port):
         def do_GET(self):
             path = self.path.split("?")[0]
             name, state_dir = bots[0]
+            if path in ("/scoreboard", "/scoreboard.json"):
+                try:
+                    if path.endswith(".json"):
+                        self._send(json.dumps(_read_json(root / "scoreboard.json"), indent=2), "application/json")
+                    else:
+                        self._send(render_scoreboard(root, nav("scoreboard")), "text/html; charset=utf-8")
+                except Exception as exc:  # never let the page take the bot down
+                    log.exception("scoreboard page error")
+                    self._send(f"scoreboard page error: {html.escape(str(exc))}", "text/plain")
+                return
             if path.startswith("/b/"):
                 parts = path[3:].split("/", 1)
                 if parts[0].lower() not in by_name:

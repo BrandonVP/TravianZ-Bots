@@ -185,6 +185,17 @@ c = Client(st, [1, 3], [6])
 surplus(st, c)
 check("Triarius not researched: the Academy is asked for it, the Hastatus covers both sides meanwhile",
       c.researched == ["research?2"] and 1 in {u for _, u, _ in c.trained}, (c.researched, c.trained))
+c = Client(st, [1, 2, 3], [4])
+c.research_link = lambda academy, uid: None if uid == 6 else f"research?{uid}"
+surplus(st, c)
+check("Stable with scouts only (the Roman bots on 13 Dec): the Cataphract is not on offer in the Academy, so the Eques is researched",
+      c.researched == ["research?5"], c.researched)
+c = Client(st, [1, 2, 3], [4])
+surplus(st, c, mil="feeder", capital=False)
+check("  a feeder researches no attack cavalry", c.researched == [], c.researched)
+c = Client(st, [1, 2], [5])
+surplus(st, c)
+check("  no attack infantry: the Princeps first", c.researched == ["research?3"], c.researched)
 young = {"id": 2, "state": village(1000, cap=50000, prod=700, buildings={})}
 c = Client(village(60000, crop_prod=4000, buildings=B, gold=0), [1, 2, 3], [6])
 surplus(c.state, c, last_seen=[{"id": 1, "state": c.state}, young])
