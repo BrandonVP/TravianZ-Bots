@@ -317,8 +317,9 @@ class Army:
             return []
         step = cfg["repeat_strikes_step"]
         per_bot = cfg["per_bot_per_day"] + step * self.threat
-        if len(self.hostiles.strikes_since(now - 86400, bot=me)) >= per_bot:
-            return []
+        # the day's limits hold back this bot's own strikes only: it goes on scouting, and a village too
+        # strong for it is still put to the alliance as a joint strike
+        bot_capped = len(self.hostiles.strikes_since(now - 86400, bot=me)) >= per_bot
         actions = []
         scout = combat.SCOUTS.get(self.tribe)
         player_pop = {}   # owner name -> population of their villages on the bot's map
@@ -358,8 +359,8 @@ class Army:
                 lvl = level[uid]
                 if now < self.data["skip"].get(key, 0):
                     continue
-                if len(self.hostiles.strikes_since(now - 86400, uid=uid)) >= cfg["per_target_per_day"] + step * lvl:
-                    continue
+                capped = bot_capped or len(self.hostiles.strikes_since(now - 86400, uid=uid)) \
+                    >= cfg["per_target_per_day"] + step * lvl
                 pop = map_pop.get(wref)
                 if pop is not None and pop < cfg["min_target_pop"]:
                     continue
@@ -405,6 +406,8 @@ class Army:
                             and self.ops.propose(self.hostiles.alliance, uid, p["name"], wref, x, y, expect, me, now):
                         self._note(f"proposed a joint strike on {p['name']}'s village ({x}|{y})")
                     continue
+                if capped:
+                    continue   # enough strikes on this player (or by this bot) for one day
                 slots = {combat.slot_of(u): n for u, n in force.items()}
                 if rams:
                     slots[7] = min(rams, max(1, sum(force.values()) // 15))
@@ -425,8 +428,7 @@ class Army:
                     self._tell_victims(uid, p, me, member_names)
                 else:
                     self.data["skip"][key] = now + 86400
-                if len(self.hostiles.strikes_since(now - 86400, bot=me)) >= per_bot:
-                    return actions
+                bot_capped = len(self.hostiles.strikes_since(now - 86400, bot=me)) >= per_bot
         return actions
 
     def _send(self, v, x, y, c, slots, what, spy=None, ctar1=None, champion=False, champ_id=None):

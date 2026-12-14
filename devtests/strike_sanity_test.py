@@ -91,4 +91,27 @@ check("a player of 184 population: left alone", c.sent == [], c.sent)
 c, a = setup("e", {"71": 40}, {}, attacker="Stranger", uid=99)
 a.strikes(village(dict(army_home)), coords, plan, "AIRoman", set(), {}, map_villages={})
 check("a player the map does not know: not protected by the floor", len(c.sent) == 1, c.sent)
+# --- the day's strike limit holds back strikes only (2026-12-14) ---------------------------------------
+# 14 Dec: three strikes on Phoenixmod the evening before meant no North bot scouted his villages or proposed a
+# joint strike for a day, although he had just been named the alliance's main enemy.
+def capped(name, force, scouted):
+    c, a = setup(name, force, scouted)
+    for bot in ("AIBot", "AIBrennus"):                  # two strikes today: the limit for a first attack
+        a.hostiles.note_strike(30, bot, 81602, {3: 100}, now - 3600)
+    return c, a
+
+c, a = capped("f", {"71": 40}, {})
+a.strikes(village(dict(army_home)), coords, plan, "AIRoman", set(), POP, map_villages=MAPV)
+check("limit reached, weak village: no strike", c.sent == [], c.sent)
+
+c, a = capped("g", {"71": 40}, {})
+del a.data["scouted"]["81602"]
+a.strikes(village(dict(army_home)), coords, plan, "AIRoman", set(), POP, map_villages=MAPV)
+check("limit reached, village not scouted: the scouts still go, and nothing else",
+      len(c.sent) == 1 and c.sent[0].get("spy") == 1 and set(c.sent[0]["slots"]) == {4}, c.sent)
+
+c, a = capped("h", FORCE, {})
+a.strikes(village(dict(army_home)), coords, plan, "AIRoman", set(), POP, map_villages=MAPV)
+check("limit reached, village too strong: no strike, the joint strike is still proposed",
+      c.sent == [] and "proposed a joint strike" in a.data["log"][-1]["text"], [e["text"] for e in a.data["log"][-2:]])
 print("ALL OK" if ok else "SOME FAILED")
