@@ -186,7 +186,7 @@ root = pathlib.Path(tempfile.mkdtemp())                         # a world of its
 h = Hostiles(state_dir("state-e"), BOTS)
 c5 = Client()
 army5 = Army(c5, TRIBE, root / "state-e", h, False)
-MAP = {"910": {"x": -3, "y": -4, "owner": "Raider", "pop": 315},      # his second village: never attacked from
+MAP = {"910": {"x": -3, "y": -4, "owner": "Raider", "pop": 515},      # his second village: never attacked from (player 575: above the 500 floor)
        "911": {"x": -9, "y": -13, "owner": "Raider", "pop": 60},      # too small: left alone at every level
        "912": {"x": 0, "y": 0, "owner": "Bystander", "pop": 500}}
 pop5 = {int(k): v["pop"] for k, v in MAP.items()}

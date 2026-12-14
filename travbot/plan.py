@@ -201,6 +201,9 @@ DEFAULT_PLAN = {
         "repeat_min_share": 1.0,
         "repeat_other_villages": True,
         "min_target_pop": 100,
+        # Brandon 2026-12-13: more aggressive towards human players from here on, but a player whose villages
+        # together are below this population is left alone (new and small players are who the game needs)
+        "min_player_pop": 500,
         "scout_max_age_h": 6,
         "scouts_per_run": 3,
     },

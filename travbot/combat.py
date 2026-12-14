@@ -58,6 +58,21 @@ def defence_power(troops, inf_share=0.5, wall=0):
     return d * (WALL_FACTOR ** max(0, wall or 0)) + BASE_DEFENCE
 
 
+def expected_defenders(scouted, force):
+    """The troops a strike on a player's village must expect: what the scouts saw there, and the army that
+    player last sent at us, whichever is more per kind (2026-12-13). Scouts that arrive while the army is out
+    raiding see an empty village; the strike then lands after the army is home. Three bots lost 1,550 attack
+    troops that way in one evening. Siege, chiefs and settlers of the army are left out."""
+    out = {int(u): n for u, n in (scouted or {}).items() if n > 0}
+    for u, n in (force or {}).items():
+        u = int(u)
+        if u <= 100 and slot_of(u) >= 7:
+            continue
+        if n > out.get(u, 0):
+            out[u] = n
+    return out
+
+
 def battle(att, dfn, wall=0):
     """Estimate of attackers `att` against defenders `dfn` ({uid: n} each)."""
     inf, cav = attack_power(att)

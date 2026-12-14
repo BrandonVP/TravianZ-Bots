@@ -295,6 +295,10 @@ class Army:
             return []
         actions = []
         scout = combat.SCOUTS.get(self.tribe)
+        player_pop = {}   # owner name -> population of their villages on the bot's map
+        for w, mv in (map_villages or {}).items():
+            if mv.get("owner"):
+                player_pop[mv["owner"]] = player_pop.get(mv["owner"], 0) + (map_pop.get(int(w)) or 0)
 
         def home(v):
             troops = v["state"]["troops"]
@@ -330,6 +334,8 @@ class Army:
                 pop = map_pop.get(wref)
                 if pop is not None and pop < cfg["min_target_pop"]:
                     continue
+                if 0 < player_pop.get(p["name"], 0) < cfg["min_player_pop"]:
+                    continue   # a small player is left alone, whatever they did
                 seen = self.data["scouted"].get(key)
                 lost = bool(seen) and seen["def_troops"] is None   # the last scouts did not come back
                 if not seen or now - seen["time"] > (SCOUT_RETRY_S if lost else cfg["scout_max_age_h"] * 3600):
@@ -352,7 +358,9 @@ class Army:
                 if not offence:
                     continue   # the army has left this round; the other villages are still scouted
                 inf, cav = combat.attack_power(offence)
-                need = cfg["margin"] * combat.defence_power(seen["def_troops"], inf / max(inf + cav, 1))
+                # the army that hit us stands in that village too, even when the scouts found it out raiding
+                expect = combat.expected_defenders(seen["def_troops"], p.get("force"))
+                need = cfg["margin"] * combat.defence_power(expect, inf / max(inf + cav, 1))
                 theirs = 0
                 if p.get("force"):
                     theirs = sum(combat.attack_power({int(u): n for u, n in p["force"].items()}))
