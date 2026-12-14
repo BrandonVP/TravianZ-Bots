@@ -34,6 +34,41 @@ def offence_units(tribe):
     return [u for _, u in sorted(out, reverse=True)]
 
 
+def defender_choices(tribe):
+    """([units against infantry], [units against cavalry]) of a tribe, the most defence per resource first
+    (2026-12-13). The bots trained only the first unit; a Clubman defends 21 / 17 for 260 resources, a Spearman
+    36 / 65 for 350, and a Roman village of Hastati alone gives away the infantry side that a Triarius covers
+    at half the price. Scouts, siege, chiefs and settlers are left out."""
+    inf, cav = [], []
+    for slot in range(1, 7):
+        u = unit_id(tribe, slot)
+        s = STATS.get(u)
+        if not s or u == SCOUTS.get(tribe):
+            continue
+        cost = s["wood"] + s["clay"] + s["iron"] + s["crop"]
+        if cost <= 0:
+            continue
+        inf.append((s["di"] / cost, u))
+        cav.append((s["dc"] / cost, u))
+    return [u for _, u in sorted(inf, reverse=True)], [u for _, u in sorted(cav, reverse=True)]
+
+
+def defence_units(tribe):
+    """The units a village keeps and sends as defenders: the two best against infantry and the two best against
+    cavalry that are not attack units. Romans: Hastatus, Triarius; Teutons: Clubman, Spearman, Paladin; Gauls:
+    Phalanx, Mounted Druid, Noble Cavalry."""
+    inf, cav = defender_choices(tribe)
+    attack = set(offence_units(tribe))
+    return sorted(u for u in set(inf[:2] + cav[:2]) if u not in attack)
+
+
+def defender_pair(tribe, offered):
+    """(unit against infantry, unit against cavalry) a village trains: the best of each kind among `offered`
+    (the units its Barracks and Stable can train now). Either is None when nothing is offered."""
+    inf, cav = defender_choices(tribe)
+    return (next((u for u in inf if u in offered), None), next((u for u in cav if u in offered), None))
+
+
 def attack_power(troops):
     """(infantry attack, cavalry attack) of {uid: n}."""
     inf = cav = 0

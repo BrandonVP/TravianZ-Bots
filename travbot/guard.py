@@ -94,10 +94,11 @@ def helpers(posts, target, radius, basic_of):
             continue
         if math.hypot(p["coords"][0] - tx, p["coords"][1] - ty) > radius:
             continue
-        u = basic_of(p["tribe"])
-        n = int(max(0, p["troops"].get(u, 0) - HELP_KEEP) * HELP_SHARE)
-        if n > 0:
-            out[u] = out.get(u, 0) + n
+        us = basic_of(p["tribe"])
+        for u in (us if isinstance(us, (list, tuple)) else [us]):   # the tribe's defence units
+            n = int(max(0, p["troops"].get(u, 0) - HELP_KEEP) * HELP_SHARE)
+            if n > 0:
+                out[u] = out.get(u, 0) + n
     return out
 
 

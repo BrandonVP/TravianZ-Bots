@@ -33,7 +33,7 @@ import requests
 
 from .names import display
 from . import plan as planmod
-from . import guard, rules, units, web
+from . import combat, guard, rules, units, web
 from .advisor import Advisor
 from .mailer import Mailer
 from .client import GameClient, GameError, WorldNotOpen, tile_id
@@ -214,34 +214,118 @@ class Bot:
                 return None
         return rules.settle_candidate(state, plan, village_count)
 
+    def _offers(self, state):
+        """What the village's Barracks and Stable can train now: ({unit id: {"cost", "max", "building", "slot",
+        "training"}}, {building: {unit id: n in training}})."""
+        offers, queued = {}, {}
+        for building in ("Barracks", "Stable"):
+            slot = rules.find_slot(state, building)
+            if slot is None:
+                continue
+            page = self.client.train_page(slot)
+            queued[building] = dict(page["training"])
+            for uid, info in page["units"].items():
+                if info.get("cost"):
+                    offers[uid] = {**info, "building": building, "slot": slot,
+                                   "training": page["training"].get(uid, 0)}
+        return offers, queued
+
     def _defend(self, state, plan, reserved, actions):
-        """Train basic defenders up to the plan's target (more aggressively under attack)."""
+        """Train the defender pair up to the plan's target each (more aggressively under attack): the best unit
+        against infantry and the best against cavalry the village can train (combat.defender_pair). Until
+        2026-12-13 it was the tribe's first unit alone."""
         d = plan["defense"]
-        slot = rules.find_slot(state, "Barracks")
-        if slot is None or d["unit_target"] <= 0:
+        if d["unit_target"] <= 0 or rules.find_slot(state, "Barracks") is None:
             return
         under_attack = state["incoming"]["attacks"] > 0
-        unit = rules.basic_defender(self.tribe)
-        page = self.client.train_page(slot)
-        info = page["units"].get(unit)
-        if info is None:
+        offers, _ = self._offers(state)
+        pair = [u for u in dict.fromkeys(combat.defender_pair(self.tribe, offers)) if u is not None]
+        if not pair:
             return
-        share = d["emergency_share"] if under_attack else d["budget_share"]
-        count = rules.troop_order(info["cost"], state["troops"].get(unit, 0), page["training"].get(unit, 0),
-                                  d["unit_target"], rules.stock(state), share)
-        count = min(count, info["max"])
-        if count <= 0:
+        share = (d["emergency_share"] if under_attack else d["budget_share"]) / len(pair)
+        for unit in pair:
+            info = offers[unit]
+            count = rules.troop_order(info["cost"], state["troops"].get(unit, 0), info["training"],
+                                      d["unit_target"], rules.stock(state), share)
+            count = min(count, info["max"])
+            if count <= 0:
+                continue
+            spend = {k: c * count for k, c in info["cost"].items()}
+            if reserved and not under_attack and rules.delays_reserved(reserved["cost"], rules.stock(state), spend):
+                continue
+            log.info("[%s] %strain %d %s in the %s (slot %d)%s", self.vname, "[dry-run] " if self.dry_run else "",
+                     count, units.name(unit), info["building"], info["slot"],
+                     " - ATTACK INCOMING" if under_attack else "")
+            if not self.dry_run:
+                self.client.train(info["slot"], unit, count)
+            actions.append({"action": "train", "name": units.name(unit), "count": count, "slot": info["slot"],
+                            "reason": "attack incoming" if under_attack else f"target {d['unit_target']}",
+                            "time": int(time.time())})
+
+    # --- never bank (rules.py, 2026-12-13) -------------------------------------------------------------
+
+    def _build_keep(self, state, plan):
+        """Cost of the village's next field and next building that are not ordered yet (not affordable, or the
+        builders are busy): the building queue comes before troops."""
+        keep = {}
+        for pick in (rules.field_candidates, rules.building_candidates):
+            cands = pick(state, plan)
+            cost = self._inspect(cands[0]).get("cost") if cands else None
+            if cost and all(cost.get(k, 0) <= state["resources"][k]["cap"] for k in state["resources"]):
+                for k in state["resources"]:
+                    keep[k] = keep.get(k, 0) + cost.get(k, 0)
+        return keep
+
+    def _push_keep(self, vid, state, plan):
+        """What this village's merchants will carry to the bot's young villages at the end of the round (share):
+        the room those villages had last round. Troops are bought from what is left after it."""
+        sp = plan["share"]
+        if not sp["enabled"] or rules.find_slot(state, "Marketplace") is None or len(self.last_seen) < 2:
+            return {}
+        mine = rules.total_production(state)
+        richest = max([mine] + [rules.total_production(o["state"]) for o in self.last_seen])
+        keep = {}
+        for o in self.last_seen:
+            res = o["state"]["resources"]
+            if o["id"] == vid or rules.total_production(o["state"]) >= mine \
+                    or not rules.is_young(o["state"], richest, sp):
+                continue
+            for k, r in res.items():
+                keep[k] = keep.get(k, 0) + max(0, int(sp["fill_to"] * r["cap"] - r["amount"]))
+        return keep
+
+    def _spend_surplus(self, vid, state, plan, mil, capital, reserved, actions, crop_floor=0):
+        """Never bank: what the village holds above its working float, its next builds and the pushes to young
+        villages goes into the troop queues: the defender pair in every village, attack troops too in the
+        capital and the army village. Crop decides how many: the new troops never take net crop below
+        `crop_floor` (at least CROP_FLOOR). The plan's army and defence targets no longer cap this; they are
+        the minimum."""
+        if self.phase not in ("growth", "relics", "wonder") or vid in self.expansion.wanted:
             return
-        spend = {k: c * count for k, c in info["cost"].items()}
-        if reserved and not under_attack and rules.delays_reserved(reserved["cost"], rules.stock(state), spend):
+        offers, queued = self._offers(state)
+        if not offers:
             return
-        log.info("[%s] %strain %d %s in Barracks (slot %d)%s", self.vname, "[dry-run] " if self.dry_run else "",
-                 count, units.name(unit), slot, " - ATTACK INCOMING" if under_attack else "")
-        if not self.dry_run:
-            self.client.train(slot, unit, count)
-        actions.append({"action": "train", "name": units.name(unit), "count": count, "slot": slot,
-                        "reason": "attack incoming" if under_attack else f"target {d['unit_target']}",
-                        "time": int(time.time())})
+        inf, cav = combat.defender_choices(self.tribe)
+        missing = [u for u in dict.fromkeys(inf[:1] + cav[:1]) if u not in offers]
+        if missing:   # the best defender of each kind, when the Academy offers it
+            self.army._research(state, missing, actions)
+        budget = rules.surplus(state, [(reserved or {}).get("cost"), self._build_keep(state, plan),
+                                       self._push_keep(vid, state, plan)])
+        gold = state.get("gold")
+        if gold:
+            budget["gold"] = max(0, int(gold["amount"] - self._gold_keep(state, plan, capital)))
+        eating = sum(combat.upkeep(q) for q in queued.values())
+        crop_room = state["resources"]["crop"]["prod"] - eating - max(crop_floor, rules.CROP_FLOOR)
+        room = {b: max(0, rules.QUEUE_CAP[b] - sum(q.values())) for b, q in queued.items()}
+        mix = rules.surplus_mix(self.tribe, offers, mil == "army" or capital, plan["army"]["cavalry_share"])
+        for uid, n in rules.surplus_orders(mix, offers, budget, crop_room, room).items():
+            o = offers[uid]
+            log.info("[%s] %strain %d %s in the %s (slot %d): surplus", self.vname,
+                     "[dry-run] " if self.dry_run else "", n, units.name(uid), o["building"], o["slot"])
+            if not self.dry_run:
+                self.client.train(o["slot"], uid, n)
+            actions.append({"action": "train", "name": units.name(uid), "count": n, "slot": o["slot"],
+                            "reason": "surplus", "time": int(time.time())})
 
     def _defend_ranged(self, state, plan, reserved, actions):
         """Servers with archers: research the tribe's skirmisher (anti-archer defence) in the Academy
@@ -411,9 +495,16 @@ class Bot:
             upto = self.expansion.settler_stock(v["id"], v["state"])
             if upto and v["x"] is not None and not v["state"]["incoming"]["attacks"]:
                 settling[v["id"]] = upto
-        young = [v for v in villages if v["id"] in settling] + [v for v in young if v["id"] not in settling]
+        # nothing is shipped into a village that is being attacked: it would only be there to loot
+        young = [v for v in villages if v["id"] in settling] + \
+            [v for v in young if v["id"] not in settling and not v["state"]["incoming"]["attacks"]]
+        # donors: the grown villages, then the young ones, which only give to villages that make less than they
+        # do (a second village with 300,000 in storage sat next to a third with 100)
         donors = sorted((v for v in villages if v not in young and rules.find_slot(v["state"], "Marketplace")),
                         key=lambda v: -rules.total_production(v["state"]))
+        grown = len(donors)
+        donors += sorted((v for v in villages if v in young and rules.find_slot(v["state"], "Marketplace")),
+                         key=lambda v: -rules.total_production(v["state"]))
         if sp["allies"]:  # young villages of the allied bots (not while they are being attacked)
             for a in self.allies:
                 for av in a.get("villages", []):
@@ -425,14 +516,17 @@ class Bot:
                                       "x": x, "y": y, "state": st, "ally": True})
         actions = []
         for r in young:
-            rsp = {**sp, "donor_keep_share": max(sp["donor_keep_share"], sp["ally_keep_share"])} if r.get("ally") else sp
+            rsp = sp
             upto = None if r.get("ally") else settling.get(r["id"])
             if upto:
                 rsp = {**sp, "donor_keep_share": 0, "min_shipment": min(sp["min_shipment"], SETTLER_MIN_SHIPMENT)}
             wref = r["id"]
+            r_prod = rules.total_production(r["state"])
             # what the young village will hold once this tick's shipments arrive (the next donor tops up the rest)
             r = {**r, "state": {**r["state"], "resources": {k: dict(v) for k, v in r["state"]["resources"].items()}}}
-            for d in donors:
+            for i, d in enumerate(donors):
+                if d["id"] == r["id"] or (i >= grown and rules.total_production(d["state"]) <= r_prod):
+                    continue
                 self.vname = d["name"]
                 slot = rules.find_slot(d["state"], "Marketplace")
                 if d["id"] is not None:
@@ -443,8 +537,11 @@ class Bot:
                 state = self.client.village()
                 # for settlers the donor does not hold back what it saves for either: a capital saving for its
                 # Town Hall for hours shipped nothing, and three settlers are under four hours of its income
+                # a donor keeps its working float, not a share of its storage (2026-12-13): the plans' 75-93 %
+                # of a 300,000-800,000 storage meant a capital never shipped anything
                 ship = rules.shipment(state, r["state"], m["merchants"], m["carry"], rsp,
-                                      None if upto else (d.get("reserved") or {}).get("cost"), upto)
+                                      None if upto else (d.get("reserved") or {}).get("cost"), upto,
+                                      None if upto else rules.working_float(state))
                 if not ship:
                     continue
                 log.info("[%s] %ssend %s to %s (%s|%s): %s", d["name"],
@@ -512,7 +609,7 @@ class Bot:
             if not a:
                 continue
             attack, inf_share, known = guard.estimate(a["attackers"], forces, player_pop)
-            res = guard.decide(p, posts, attack, inf_share, radius, rules.basic_defender)
+            res = guard.decide(p, posts, attack, inf_share, radius, combat.defence_units)
             res.update(first=a["first"], last=a["last"], known=known, who=join_list(sorted({n or "?" for n in a["attackers"].values()})))
             self.stances[p["wref"]] = res
             if not p["own"] or res["stance"] != "aside":
@@ -610,7 +707,7 @@ class Bot:
             sent = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             sent = {}
-        unit = rules.basic_defender(self.tribe)
+        defenders = combat.defence_units(self.tribe)   # every kind of defender goes, not only the first unit
         skirm = units.skirmisher(self.tribe) if plan.get("archers") else None
         now, actions = time.time(), []
         for t in targets:
@@ -626,17 +723,26 @@ class Bot:
                 if math.hypot(c[0] - tx, c[1] - ty) > d["reinforce_radius"] \
                         or not rules.find_slot(v["state"], "Rally Point"):
                     continue
-                count = max(0, int((v["state"]["troops"].get(unit, 0) - d["reinforce_keep"]) * d["reinforce_share"]))
+                going = {}   # unit id -> count
+                for u in defenders:
+                    n = int((v["state"]["troops"].get(u, 0) - d["reinforce_keep"]) * d["reinforce_share"])
+                    if n >= 1:
+                        going[u] = n
                 # skirmishers go along: half of those above half the village's target
                 extra = {}
                 if skirm:
                     n = int((v["state"]["troops"].get(skirm, 0) - d["ranged_target"] // 2) * d["reinforce_share"])
                     if n >= 1:
                         extra[units.extra_slot(skirm)] = n
-                if count < 1 and not extra:
+                if not going and not extra:
                     continue
-                what = join_list([f"{count} {units.name(unit)}"] * (count > 0)
+                what = join_list([f"{n} {units.name(u)}" for u, n in going.items()]
                                  + [f"{n} {units.name(skirm)}" for n in extra.values()])
+                unit = max(going, key=going.get) if going else None   # the one the form is checked with
+                count = going.get(unit, 0)
+                for u, n in going.items():
+                    if u != unit:
+                        extra[form_slot(u)] = n
                 self.vname = v["name"]
                 log.info("[%s] %sreinforce %s (%s|%s) with %s: attack incoming", v["name"],
                          "[dry-run] " if self.dry_run else "", t["name"], tx, ty, what)
@@ -644,14 +750,16 @@ class Bot:
                 if not self.dry_run:
                     if v["id"] is not None:
                         self.client.select_village(v["id"])
-                    ok = self.client.send_reinforcement(tx, ty, 1, count, unit if count > 0 else skirm, extra)
+                    ok = self.client.send_reinforcement(tx, ty, form_slot(unit) if unit else 1, count,
+                                                        unit if unit else skirm, extra)
                 if not ok:
                     log.info("[%s] the game refused the reinforcement to %s", v["name"], t["name"])
                     continue
                 sent[key] = now
-                if count > 0:
-                    sent_here[units.name(unit)] = sent_here.get(units.name(unit), 0) + count
-                for n in extra.values():
+                for u, n in going.items():
+                    sent_here[units.name(u)] = sent_here.get(units.name(u), 0) + n
+                if skirm and units.extra_slot(skirm) in extra:
+                    n = extra[units.extra_slot(skirm)]
                     sent_here[units.name(skirm)] = sent_here.get(units.name(skirm), 0) + n
                 actions.append({"action": "reinforce", "name": f"{what} to {t['name']}",
                                 "slot": 39, "reason": "attack incoming", "village": v["name"], "time": int(now)})
@@ -808,6 +916,9 @@ class Bot:
         base_plan = plan
         role = self.role_of.get(vid, "feeder")
         plan = overlay(plan, role, self.phase, guardian=(vid is not None and vid == self.roles.data.get("guardian")))
+        if self.phase in ("growth", "relics", "wonder"):
+            # crop limits the army now (the surplus goes into troops): crop fields first much earlier
+            plan = {**plan, "min_net_crop": rules.crop_first_below(state, plan)}
 
         if state["incoming"]["attacks"]:
             log.warning("[%s] %d attack(s) incoming, first in %ss", self.vname,
@@ -918,6 +1029,11 @@ class Bot:
                 self.army.village_step(vid, state, mil, base_plan, self.phase, reserved, actions, village_count,
                                        max(1, sum(1 for r in self.mil_role.values() if r == "army")),
                                        self.champ_extra if mil == "army" else None, elsewhere)
+                if not self.dry_run:
+                    state = self.client.village()
+                # the troops stop at half the crop-first mark: room for the reinforcements that come home
+                self._spend_surplus(vid, state, plan, mil, capital, reserved, actions,
+                                    max(base_plan["min_net_crop"], plan["min_net_crop"] // 2))
             except (requests.RequestException, GameError, ValueError, KeyError, TypeError) as e:
                 log.warning("[%s] army work failed: %s", self.vname, e)
         return state, actions, waits, reserved, note

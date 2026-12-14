@@ -127,8 +127,8 @@ class Army:
                 self._train(state, plan, reserved, actions, u, n)
             self._upgrade(state, "Blacksmith", [u for u in want if u != combat.SCOUTS.get(self.tribe)], actions, reserved)
         if role in ("capital", "army"):
-            self._upgrade(state, "Armoury", [rules.basic_defender(self.tribe)], actions, reserved)
-        self._celebrate(vid, state, plan, phase, actions)
+            self._upgrade(state, "Armoury", combat.defence_units(self.tribe), actions, reserved)
+        self._celebrate(vid, state, plan, phase, actions, reserved)
 
     def _train_slot(self, state, uid):
         building = {7: "Workshop", 8: "Workshop"}.get(combat.slot_of(uid)) or \
@@ -198,7 +198,11 @@ class Army:
         actions.append({"action": "upgrade", "name": f"{units.name(uid)} ({building})", "slot": slot,
                         "reason": f"level {level + 1}", "time": int(time.time())})
 
-    def _celebrate(self, vid, state, plan, phase, actions):
+    def _celebrate(self, vid, state, plan, phase, actions, reserved=None):
+        """A celebration whenever the Town Hall is free and the village can pay for it above its working float
+        (rules.working_float) without pushing back what it saves for. Until 2026-12-13 the test was the plan's
+        `culture.keep_share` of the storage left over afterwards: 50-75 % of 300,000-800,000, so capitals with
+        full storage held none, and culture points are what the next village waits for."""
         cu = plan["culture"]
         th = rules.find_slot(state, "Town Hall")
         if not cu["celebrations"] or th is None:
@@ -207,11 +211,16 @@ class Army:
         cost = {"wood": 29700, "clay": 33250, "iron": 32000, "crop": 6700} if great else \
             {"wood": 6400, "clay": 6650, "iron": 5940, "crop": 1340}
         res = state["resources"]
-        if any(res[k]["amount"] - cost[k] < cu["keep_share"] * res[k]["cap"] for k in cost):
+        keep = rules.working_float(state)
+
+        def short(c):
+            return any(res[k]["amount"] - c[k] < keep[k] for k in c) or \
+                bool(reserved and rules.delays_reserved(reserved["cost"], rules.stock(state), c))
+        if short(cost):
             if not great:
                 return
             great, cost = False, {"wood": 6400, "clay": 6650, "iron": 5940, "crop": 1340}
-            if any(res[k]["amount"] - cost[k] < cu["keep_share"] * res[k]["cap"] for k in cost):
+            if short(cost):
                 return
         if self.c.celebration_running(th):
             return

@@ -127,7 +127,8 @@ def share(wanted, v2_state, donor_state, phase="growth", donor_reserved=None):
 donor = village([53000, 38000, 41000, 46000], cap=313000, prod=7000, market=15)
 poor = village([900, 900, 5000, 4000], prod=3000)   # not "young" by production (3,000 of 7,000)
 sent, acts = share({}, poor, donor)
-check("no settlers wanted: nothing shipped (plan keeps 0.85)", sent == [], sent)
+check("no settlers wanted: the army village is filled to 0.7 (the donor keeps its float, not the plan's 0.85)",
+      sent == [(1, 0, {"wood": 4700, "clay": 4700, "iron": 600, "crop": 1600})], sent)
 sent, acts = share({2: {"cost": dict(COST), "count": 3}}, poor, donor)
 check("settlers wanted: the capital fills the village", sent == [(1, 0, {"wood": 7100, "clay": 7100, "iron": 3000, "crop": 4000})], sent)
 sent, acts = share({2: {"cost": dict(COST), "count": 3}}, poor, donor,

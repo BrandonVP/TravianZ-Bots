@@ -331,19 +331,20 @@ def is_young(state, richest_production, share_plan):
     return total_production(state) < share_plan["young_ratio"] * richest_production
 
 
-def shipment(donor, recipient, merchants, carry, share_plan, reserved_cost=None, upto=None):
+def shipment(donor, recipient, merchants, carry, share_plan, reserved_cost=None, upto=None, keep=None):
     """Resources to ship from donor to recipient: fills the recipient's storage up to `fill_to`,
     never takes the donor below `donor_keep_share` of its capacity (or below what it saves for),
     and fits the free merchants. Returns {"wood","clay","iron","crop"} or None if not worth it.
-    `upto` ({kind: amount}) replaces `fill_to`: the recipient is topped up to these amounts."""
+    `upto` ({kind: amount}) replaces `fill_to`: the recipient is topped up to these amounts.
+    `keep` ({kind: amount}) replaces `donor_keep_share`: what the donor holds back (its working float)."""
     room, spare = {}, {}
     for k in ("wood", "clay", "iron", "crop"):
         r = recipient["resources"][k]
         goal = int(share_plan["fill_to"] * r["cap"]) if upto is None else min(r["cap"], upto.get(k, 0))
         room[k] = max(0, goal - r["amount"])
         d = donor["resources"][k]
-        keep = max(int(share_plan["donor_keep_share"] * d["cap"]), (reserved_cost or {}).get(k, 0))
-        spare[k] = max(0, d["amount"] - keep)
+        held = int(share_plan["donor_keep_share"] * d["cap"]) if keep is None else keep.get(k, 0)
+        spare[k] = max(0, d["amount"] - max(held, (reserved_cost or {}).get(k, 0)))
     want = {k: min(room[k], spare[k]) for k in room}
     total = sum(want.values())
     space = merchants * carry
@@ -355,6 +356,125 @@ def shipment(donor, recipient, merchants, carry, share_plan, reserved_cost=None,
     if sum(want.values()) < share_plan["min_shipment"]:
         return None
     return want
+
+
+# --- never bank (2026-12-13, strategy reset step 2) -------------------------------------------------------
+# On day 21 a bot capital made about 29,000 resources an hour and held 270,000-410,000 of each: armies were
+# capped at 500-750 by the plan, a celebration needed 50-75 % of the storage left over afterwards, and a donor
+# kept 75-93 % of its storage before it shipped anything. Now a village keeps a working float; what is above the
+# float, the next builds and the pushes to young villages goes into the troop queues, as far as crop allows.
+FLOAT_HOURS = 3          # a village keeps this many hours of its own production of each resource ...
+FLOAT_MIN = 2000         # ... at least this much ...
+FLOAT_MAX_SHARE = 0.5    # ... and never more than this share of its storage
+OFFENCE_SHARE = 0.5      # share of the surplus an army village (and the capital) puts into attack troops
+QUEUE_CAP = {"Barracks": 150, "Stable": 60}   # units in training per building: the queues never run dry, but
+                                              # a day of income is not locked into one mix either
+SURPLUS_MIN_ORDER = 5    # smaller orders are not worth a request
+CROP_FLOOR = 50          # net crop per hour that the surplus troops always leave
+CROP_FIRST_SHARE = 0.1   # crop fields come first while net crop is below this share of the other fields' output
+
+
+def crop_first_below(state, plan):
+    """Net crop per hour below which the village upgrades crop fields before any other field. Troops are bought
+    until crop runs out, so crop is what limits the army: the plan's own number (25-45 an hour) is far too low
+    for a capital that makes 8,000 of each other resource."""
+    res = state["resources"]
+    other = sum(max(res[k]["prod"], 0) for k in ("wood", "clay", "iron")) / 3
+    return max(plan["min_net_crop"], int(CROP_FIRST_SHARE * other))
+
+
+def working_float(state):
+    """{kind: amount} a village keeps on hand for its everyday orders."""
+    out = {}
+    for k in ("wood", "clay", "iron", "crop"):
+        r = state["resources"][k]
+        out[k] = int(min(FLOAT_MAX_SHARE * r["cap"], max(FLOAT_MIN, FLOAT_HOURS * max(r["prod"], 0))))
+    return out
+
+
+def surplus(state, keeps=()):
+    """{kind: amount} a village may put into troops: its stock above the working float, or above the costs in
+    `keeps` together when those are more (what it saves for, its next builds, the pushes to young villages)."""
+    fl = working_float(state)
+    out = {}
+    for k in ("wood", "clay", "iron", "crop"):
+        held = sum((c or {}).get(k, 0) for c in keeps)
+        out[k] = max(0, int(state["resources"][k]["amount"]) - max(fl[k], held))
+    return out
+
+
+def surplus_mix(tribe, offered, offence, cavalry_share):
+    """[(unit id, share of the surplus)] for a village whose Barracks and Stable offer `offered`: the defender
+    pair half and half, and with `offence` OFFENCE_SHARE of it for the best infantry and cavalry attack unit
+    (split by `cavalry_share`). Shares add up to 1; a kind nobody can train gives its share to the others."""
+    from . import combat
+    anti_inf, anti_cav = combat.defender_pair(tribe, offered)
+    parts = {}
+
+    def add(u, w):
+        if u is not None and w > 0:
+            parts[u] = parts.get(u, 0) + w
+    attack = [u for u in combat.offence_units(tribe) if u in offered]
+    inf = next((u for u in attack if u not in combat.CAVALRY), None)
+    cav = next((u for u in attack if u in combat.CAVALRY), None)
+    off = OFFENCE_SHARE if offence and (inf is not None or cav is not None) else 0
+    if off:
+        c = cavalry_share if inf is not None and cav is not None else (1.0 if cav is not None else 0.0)
+        add(inf, off * (1 - c))
+        add(cav, off * c)
+    d = (1 - off) / (2 if anti_inf is not None and anti_cav is not None else 1)
+    add(anti_cav, d)
+    add(anti_inf, d)
+    total = sum(parts.values())
+    return [(u, w / total) for u, w in parts.items()] if total else []
+
+
+def surplus_orders(mix, offers, budget, crop_room, room):
+    """{unit id: n} to order. `mix`: surplus_mix(); `offers`: {unit: {"cost", "max", "building"}} from the train
+    pages; `budget`: {kind: amount} to spend (with "gold" for units that cost it); `crop_room`: crop per hour the
+    new troops may eat; `room`: {building: units its queue still takes}. First every unit gets its share of the
+    budget, of the crop and of its building's queue, then what is left over (a unit short of gold, a queue with
+    room) goes to the others in the order of the mix."""
+    from .unitstats import STATS
+    budget, room, out = dict(budget), dict(room), {}
+    crop_left = crop_room
+    weight = {}   # building -> shares of the units it trains, for dividing its queue
+    for u, share in mix:
+        if u in offers:
+            weight[offers[u]["building"]] = weight.get(offers[u]["building"], 0) + share
+    room0 = dict(room)
+
+    def most(u, share, base, crop_base, first=False):
+        o = offers.get(u)
+        if not o or not o.get("cost"):
+            return 0
+        n = min(int(base.get(k, 0) * share // c) for k, c in o["cost"].items() if c > 0)
+        eats = STATS.get(u, {}).get("pop", 1)
+        n = min(n, o.get("max", n), room.get(o["building"], 0), int(min(crop_base * share, crop_left) // eats))
+        if first:
+            n = min(n, int(room0.get(o["building"], 0) * share / weight[o["building"]] + 0.5))
+        for k, c in o["cost"].items():   # never more than what is left of the budget
+            if c > 0:
+                n = min(n, int(budget.get(k, 0) // c))
+        return max(0, n)
+
+    def take(u, n):
+        nonlocal crop_left
+        if n <= 0:
+            return
+        o = offers[u]
+        for k, c in o["cost"].items():
+            budget[k] = budget.get(k, 0) - c * n
+        room[o["building"]] -= n
+        crop_left -= STATS.get(u, {}).get("pop", 1) * n
+        out[u] = out.get(u, 0) + n
+
+    start = dict(budget)
+    for u, share in mix:
+        take(u, most(u, share, start, crop_room, True))
+    for u, _ in mix:
+        take(u, most(u, 1.0, budget, crop_left))
+    return {u: n for u, n in out.items() if n >= SURPLUS_MIN_ORDER}
 
 
 def basic_defender(tribe):

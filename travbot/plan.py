@@ -231,6 +231,9 @@ DEFAULT_PLAN = {
 RESOURCES = ("wood", "clay", "iron", "crop")
 
 
+MIN_MAX_VILLAGES = 12
+
+
 def _num(raw, key, lo, hi, cast=float):
     v = raw.get(key) if isinstance(raw, dict) else None
     if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
@@ -290,6 +293,9 @@ def validate(raw):
             v = _num(expansion, key, lo, hi, int)
             if v is not None:
                 plan["expansion"][key] = v
+    # at least MIN_MAX_VILLAGES whatever the advisor says (2026-12-13): seven of ten bots were held to 4-5
+    # villages while culture points and income allowed more
+    plan["expansion"]["max_villages"] = max(plan["expansion"]["max_villages"], MIN_MAX_VILLAGES)
 
     gold = raw.get("gold")
     if isinstance(gold, dict):
