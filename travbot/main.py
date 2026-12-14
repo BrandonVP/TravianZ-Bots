@@ -736,6 +736,18 @@ class Bot:
         if self._spend_gold(vid, state, plan, actions, capital) and not self.dry_run:
             state = self.client.village()
 
+        # storage first: Warehouse and Granary to level 3 before anything else (not in the opening, where the
+        # first fields matter more than room the village cannot fill yet)
+        while self.phase != "opening" and len(actions) < self.max_actions:
+            store = rules.storage_candidate(state)
+            info = self._inspect(store) if store else {}
+            if not info.get("href"):
+                break  # done, not affordable yet, or the builders are busy
+            self._act(store, info["href"], actions, label)
+            if self.dry_run:
+                break
+            state = self.client.village()
+
         # the settling Residence goes before fields and other buildings
         first = self._settle(state, plan, capital, village_count)
         if first and len(actions) < self.max_actions:

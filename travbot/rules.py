@@ -15,6 +15,7 @@ SPARE_FILL = 0.5              # a village with nothing left to build and storage
 # Building targets can be blocked by requirements (the game offers no link), so look
 # further down the list before giving up on this tick.
 BUILDING_CANDIDATES = 6
+STORAGE_FIRST_LEVEL = 3       # Warehouse and Granary every village builds before anything else (23,000 each)
 
 
 def _hours_to_full(res):
@@ -146,6 +147,33 @@ def building_candidates(state, plan):
         if len(out) >= BUILDING_CANDIDATES:
             break
     return out
+
+
+def storage_candidate(state):
+    """The next Warehouse or Granary step while either is below STORAGE_FIRST_LEVEL, lower one first (2026-12-13).
+
+    Storage was only built when a store was about to overflow (building_candidates). A young village spends
+    everything it makes, so it never came close: eight days after founding, half the second villages had no
+    Warehouse and held 8,000 of each resource, less than three settlers cost and little room for what the
+    capital ships. Brandon: "That should be the first thing bots do." The three levels cost about 1,700 of
+    all resources together. Goes in front of the settling Residence, fields and other buildings."""
+    buildings = effective_buildings(state)
+    todo = []
+    for name in ("Warehouse", "Granary"):
+        have = [(slot, b["level"]) for slot, b in buildings.items() if b["name"] == name]
+        slot, lvl = max(have, key=lambda x: x[1]) if have else (None, 0)
+        if lvl < STORAGE_FIRST_LEVEL:
+            todo.append((lvl, name, slot))
+    if not todo:
+        return None
+    lvl, name, slot = min(todo)
+    reason = f"storage first: {name} {lvl + 1} of {STORAGE_FIRST_LEVEL}"
+    if slot is not None:
+        return {"action": "upgrade", "slot": slot, "name": name, "reason": reason}
+    slot = _free_slot(name, buildings)
+    if slot is None:
+        return None
+    return {"action": "construct", "slot": slot, "name": name, "reason": reason}
 
 
 def settle_candidate(state, plan, village_count):
