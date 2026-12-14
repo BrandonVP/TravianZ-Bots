@@ -403,7 +403,7 @@ class Bot:
                         and not st["incoming"]["attacks"] and fill < sp["fill_to"] * 0.5:
                     young.append(v)
         # a village that waits for settlers gets what they cost from the others (2026-12-13), whatever the plan's
-        # shares say: the donor keeps only what it saves for itself. It comes first, before the young villages.
+        # shares say and whatever the donor saves for. It comes first, before the young villages.
         settling = {}
         for v in villages:
             upto = self.expansion.settler_stock(v["id"], v["state"])
@@ -439,8 +439,10 @@ class Bot:
                 if not m or m["merchants"] <= 0 or wref in m["sending_to"]:
                     continue  # no free merchants, or a shipment to this village is already on its way
                 state = self.client.village()
+                # for settlers the donor does not hold back what it saves for either: a capital saving for its
+                # Town Hall for hours shipped nothing, and three settlers are under four hours of its income
                 ship = rules.shipment(state, r["state"], m["merchants"], m["carry"], rsp,
-                                      (d.get("reserved") or {}).get("cost"), upto)
+                                      None if upto else (d.get("reserved") or {}).get("cost"), upto)
                 if not ship:
                     continue
                 log.info("[%s] %ssend %s to %s (%s|%s): %s", d["name"],

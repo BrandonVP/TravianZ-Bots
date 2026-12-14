@@ -112,13 +112,13 @@ class ShareClient:
         self.sent.append((x, y, dict(ship)))
         return True
 
-def share(wanted, v2_state, donor_state, phase="growth"):
+def share(wanted, v2_state, donor_state, phase="growth", donor_reserved=None):
     e = Expansion(tmp)
     e.wanted = wanted
     sc = ShareClient(donor_state)
     bot = SimpleNamespace(phase=phase, role_of={1: "capital", 2: "army"}, allies=[], client=sc, dry_run=False,
                           expansion=e, vname="")
-    villages = [{"id": 1, "name": "cap", "x": 0, "y": 0, "state": donor_state, "reserved": None},
+    villages = [{"id": 1, "name": "cap", "x": 0, "y": 0, "state": donor_state, "reserved": donor_reserved},
                 {"id": 2, "name": "v2", "x": 1, "y": 0, "state": v2_state, "reserved": None}]
     plan = {**pl, "share": {**pl["share"], "donor_keep_share": 0.85, "allies": False, "fill_to": 0.7, "min_shipment": 2000}}
     acts = mainmod.Bot.share(bot, villages, plan)
@@ -130,6 +130,9 @@ sent, acts = share({}, poor, donor)
 check("no settlers wanted: nothing shipped (plan keeps 0.85)", sent == [], sent)
 sent, acts = share({2: {"cost": dict(COST), "count": 3}}, poor, donor)
 check("settlers wanted: the capital fills the village", sent == [(1, 0, {"wood": 7100, "clay": 7100, "iron": 3000, "crop": 4000})], sent)
+sent, acts = share({2: {"cost": dict(COST), "count": 3}}, poor, donor,
+                   donor_reserved={"name": "Town Hall", "slot": 32, "cost": {k: 120000 for k in RES}, "eta": 9000})
+check("  also while the capital saves for its Town Hall", sent == [(1, 0, {"wood": 7100, "clay": 7100, "iron": 3000, "crop": 4000})], sent)
 sent, acts = share({2: {"cost": dict(COST), "count": 3}}, village([900, 900, 5000, 4000], attacks=1), donor)
 check("settlers wanted but the village is under attack: nothing shipped", sent == [], sent)
 sent, acts = share({2: {"cost": dict(COST), "count": 1}}, village([7600, 5000, 6500, 7000], cap=12000, prod=3000), donor)
