@@ -120,6 +120,11 @@ class Hostiles:
                 p["force_at"] = now or time.time()
                 _save(self.path, data)
 
+    def forces(self):
+        """{uid: {unit: n}} of every player whose army a defence report has shown (for the defence estimate)."""
+        data = _load(self.path)
+        return {int(u): p["force"] for u, p in data["players"].items() if p.get("force")}
+
     def active(self, days, now=None):
         """{uid: record} of players who attacked THIS bot's alliance within `days` (nobody before the first
         alliance feed has been read). Never a bot, never a member of the alliance."""

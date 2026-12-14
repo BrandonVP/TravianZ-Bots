@@ -33,7 +33,7 @@ import requests
 
 from .names import display
 from . import plan as planmod
-from . import rules, units, web
+from . import guard, rules, units, web
 from .advisor import Advisor
 from .mailer import Mailer
 from .client import GameClient, GameError, WorldNotOpen, tile_id
@@ -157,6 +157,8 @@ class Bot:
         self.last_plan = None
         self.bonuses = None        # capital's production bonuses {"left": {kind: s}, "ids": {...}}, re-read each round
         self.npc_last = {}         # village id -> time of its last NPC trade
+        self.stances = {}          # wref -> guard.decide() result for the alliance's attacked bot villages
+        self.stepped_aside = {}    # own village id -> arrival of the last wave it stepped aside for
 
     def _act(self, cand, href, actions, label):
         from .names import display, display_text
@@ -470,8 +472,118 @@ class Bot:
                     if isinstance(s, dict) and s.get("sent")]
         return out
 
+    def _posts(self, villages):
+        """Every bot village of the alliance for the defence estimate (travbot/guard.py): the own ones from this
+        round, the allies' from their status files."""
+        out = []
+        for v in villages:
+            st = v["state"]
+            out.append({"wref": v["id"], "name": v["name"], "tribe": self.tribe, "coords": self.coords.get(v["id"]),
+                        "troops": dict(st["troops"]), "wall": guard.wall_level(st["buildings"]),
+                        "attacked": st["incoming"]["attacks"] > 0, "own": True})
+        for a in self.allies:
+            for av in a.get("villages", []):
+                out.append({"wref": av.get("id"), "name": _owned(a.get("account"), av.get("name")),
+                            "tribe": a.get("tribe"), "coords": av.get("coords"),
+                            "troops": guard.troops_by_id(a.get("tribe"), av.get("troops")),
+                            "wall": guard.wall_level(av.get("buildings")),
+                            "attacked": ((av.get("incoming") or {}).get("attacks") or 0) > 0, "own": False})
+        return [p for p in out if p["wref"] is not None and p["coords"]]
+
+    def guard(self, villages, plan):
+        """Stand or step aside (travbot/guard.py). Works out the stance of every attacked bot village of the
+        alliance (self.stances, read by reinforce) and steps aside with the own ones that cannot hold.
+        Returns actions."""
+        self.stances = {}
+        feed = self.humans.ally
+        if not feed or not feed.get("incoming"):
+            return []
+        now = time.time()
+        posts = self._posts(villages)
+        forces = self.hostiles.forces()
+        player_pop = {}
+        for mv in self.raid.data.get("villages", {}).values():
+            if mv.get("owner"):
+                player_pop[mv["owner"]] = player_pop.get(mv["owner"], 0) + (mv.get("pop") or 0)
+        radius = plan["defense"]["reinforce_radius"]
+        actions = []
+        for p in posts:
+            a = guard.assault(feed, p["wref"], now)
+            if not a:
+                continue
+            attack, inf_share, known = guard.estimate(a["attackers"], forces, player_pop)
+            res = guard.decide(p, posts, attack, inf_share, radius, rules.basic_defender)
+            res.update(first=a["first"], last=a["last"], known=known, who=join_list(sorted({n or "?" for n in a["attackers"].values()})))
+            self.stances[p["wref"]] = res
+            if not p["own"] or res["stance"] != "aside":
+                continue
+            v = next(v for v in villages if v["id"] == p["wref"])
+            if self.stepped_aside.get(v["id"], 0) >= a["last"] or a["first"] - now > guard.DODGE_LEAD_S:
+                continue
+            try:
+                actions += self._step_aside(v, a, res, plan, now)
+            except (requests.RequestException, GameError, ValueError, KeyError, TypeError) as e:
+                log.warning("[%s] stepping aside failed: %s", v["name"], e)
+        return actions
+
+    def _step_aside(self, v, a, res, plan, now):
+        """The village cannot hold: its stock becomes troops in training, and every soldier leaves on a raid
+        that is back after the last wave."""
+        st = v["state"]
+        self.vname = v["name"]
+        label = "[dry-run] " if self.dry_run else ""
+        actions = []
+        if v["id"] is not None:
+            self.client.select_village(v["id"])
+        log.warning("[%s] cannot hold %s (attack ~%d%s, defence at best ~%d): stepping aside", v["name"], res["who"],
+                    res["attack"], "" if res["known"] else ", a guess", res["defence"])
+        # 1. the stock becomes troops: what is in training cannot be carried off
+        slot = rules.find_slot(st, "Barracks")
+        if slot is not None:
+            page = self.client.train_page(slot)
+            unit = guard.best_defender(self.tribe, page["units"])
+            if unit:
+                count = min(page["units"][unit]["max"], max(0, int(st["resources"]["crop"]["prod"]) - guard.CROP_RESERVE))
+                if count > 0:
+                    log.info("[%s] %strain %d %s in Barracks (slot %d): the stock is safer in training", v["name"], label,
+                             count, units.name(unit), slot)
+                    if not self.dry_run:
+                        self.client.train(slot, unit, count)
+                    actions.append({"action": "train", "name": units.name(unit), "count": count, "slot": slot,
+                                    "reason": "stock into troops before the raid", "village": v["name"],
+                                    "time": int(now)})
+        # 2. every soldier leaves on a raid that outlasts the assault
+        slots = guard.marching(self.tribe, st["troops"])
+        c = self.coords.get(v["id"])
+        if not slots or not c or not rules.find_slot(st, "Rally Point"):
+            self.stepped_aside[v["id"]] = a["last"]
+            return actions
+        ally_names = {x.get("account") for x in self.allies if x.get("account")}
+        own_alliance = next((mv["alliance"] for mv in self.raid.data.get("villages", {}).values()
+                             if mv.get("owner") == self.client.user and mv.get("alliance")), None)
+        cands = [t for t in self.raid.plan_raids(tuple(c), {**plan["raid"], "radius": 60}, self.client.user,
+                                                 ally_names, own_alliance, now) if t["action"] == "raid"]
+        cands.sort(key=lambda t: math.hypot(t["x"] - c[0], t["y"] - c[1]))
+        for t in cands[:8]:
+            travel = self.client.send_army(t["x"], t["y"], 4, slots, probe=True).get("travel")
+            if not guard.trip_ok(travel, now, a["last"]):
+                continue
+            n = sum(slots.values())
+            log.warning("[%s] %s%d troops leave on a raid to %s (%s|%s), back in %d min", v["name"], label, n,
+                        t["name"], t["x"], t["y"], 2 * travel // 60)
+            ok = True if self.dry_run else self.client.send_army(t["x"], t["y"], 4, slots)["ok"]
+            if ok:
+                self.stepped_aside[v["id"]] = a["last"]
+                actions.append({"action": "send", "name": f"{n} troops out of the way of {res['who']}", "slot": 39,
+                                "reason": f"attack ~{res['attack']} against ~{res['defence']}", "village": v["name"],
+                                "time": int(now)})
+                return actions
+        log.warning("[%s] no safe target far enough to step aside to: the troops stay", v["name"])
+        return actions
+
     def reinforce(self, villages, plan):
-        """Send defenders to own or allied villages with incoming attacks (reinforcement). Returns actions."""
+        """Send defenders to own or allied villages with incoming attacks (reinforcement). Returns actions.
+        Not to a bot village that steps aside (self.stances): troops sent into a fight that cannot be won die."""
         d = plan["defense"]
         if not d["reinforce"] or d["reinforce_share"] <= 0:
             return []
@@ -483,6 +595,14 @@ class Bot:
         if d.get("reinforce_humans", True):
             targets += self.humans.targets(self.client.user)
         targets = [t for t in targets if t["coords"] and (t["incoming"].get("attacks") or 0) > 0]
+        aside = {tuple(p["coords"]): (p, self.stances[p["wref"]]) for p in self._posts(villages)
+                 if self.stances.get(p["wref"], {}).get("stance") == "aside"}
+        for t in targets:
+            hit = aside.get(tuple(t["coords"]))
+            if hit:
+                log.info("no reinforcements for %s: it cannot hold %s (attack ~%d, defence at best ~%d) and steps aside",
+                         t["name"], hit[1]["who"], hit[1]["attack"], hit[1]["defence"])
+        targets = [t for t in targets if tuple(t["coords"]) not in aside]
         if not targets:
             return []
         path = self.state_dir / "reinforce.json"
@@ -964,6 +1084,10 @@ class Bot:
             self.army.learn([v["name"] if v["id"] is not None else f"{self.client.user}'s village" for v in seen])
         except (requests.RequestException, GameError, ValueError, KeyError, TypeError) as e:
             log.warning("reading reports failed: %s", e)
+        try:  # stand or step aside, decided by the numbers; reinforce() reads the stances
+            all_actions += self.guard(seen, plan)
+        except (requests.RequestException, GameError, ValueError, KeyError, TypeError) as e:
+            log.warning("guard failed: %s", e)
         try:
             all_actions += self.reinforce(seen, plan)
         except (requests.RequestException, GameError, ValueError, KeyError, TypeError) as e:
