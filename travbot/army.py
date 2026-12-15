@@ -17,6 +17,9 @@ Fair play (Brandon 2026-11-13: no heavy raiding of active players; "you want an 
 - scouting is shared within the alliance (hostiles.json, travbot/intel.py): one bot's report, or its dead
   scouts, counts for all of them, and no bot sends a party while another's is on its way (2026-12-14: five
   North bots each scouted each of the main enemy's five villages every six hours).
+  A village found too strong to strike is scouted again after a day, not after six hours, unless its owner
+  attacks in between: every party is an alarm on the player's phone, and one that loses nobody leaves the
+  player no report to explain it (2026-12-14, Phoenixmod: 59 parties in 36 hours).
 Catapults are trained from the relics phase for Etruscan (Natar) targets only (relics, Wonder support).
 
 A strike leaves from whichever village holds attack troops, strongest first, not only from the village with the
@@ -52,6 +55,7 @@ SCOUT_WAIT_S = 3 * 3600      # a scouting run without a report after this long c
 SCOUT_RETRY_S = 30 * 60      # scouts that died are followed by a bigger party after this, twice as long each time
 SCOUT_TRIES = 3              # bigger parties sent after the first one died (30 min, 1 h, 2 h apart) ...
 SCOUT_REST_S = 24 * 3600     # ... then the village is left alone this long before one more party goes
+SCOUT_STRONG_S = 24 * 3600   # a village found too strong to strike is looked at again only after this
 STRIKE_RETRY_S = 6 * 3600    # a target that was too strong / refused is looked at again after this
 EXACT_LEAD_S = 4             # a wave of a joint strike is sent this many seconds before its departure time ...
 EXACT_LATE_S = 30            # ... and not at all once it is this late (it would land alone)
@@ -401,7 +405,11 @@ class Army:
                 # whichever bot's, is too old, and not while any bot's party is on its way
                 seen, fails, on_way = self._scout_state(key, shared)
                 lost = bool(seen) and seen["def_troops"] is None   # the last scouts did not come back
+                # found too strong since the player's last attack: nothing to learn every six hours, and every
+                # party is an alarm on the player's phone with no report to explain it (Phoenixmod 2026-12-14)
+                strong = bool(seen) and seen.get("strong", 0) > (p.get("last") or 0)
                 if not seen or now - seen["time"] > (scout_retry_s(fails) if lost
+                                                     else SCOUT_STRONG_S if strong
                                                      else cfg["scout_max_age_h"] * 3600):
                     if now - on_way < SCOUT_WAIT_S:
                         continue  # scouts on the way
@@ -436,6 +444,10 @@ class Army:
                     self._note(f"{p['name']}'s village ({x}|{y}) is too strong to strike now "
                                f"(defence ~{int(need / cfg['margin'])}, our attack {inf + cav})")
                     self.data["skip"][key] = now + STRIKE_RETRY_S
+                    if not self.dry_run and not seen.get("strong"):
+                        if key in self.data["scouted"]:
+                            self.data["scouted"][key]["strong"] = now
+                        self.hostiles.note_too_strong(key, now)
                     # too strong for one bot: the alliance's bots gather for a joint strike (travbot/ops.py)
                     if cfg.get("joint", True) and expect and not self.dry_run \
                             and self.ops.propose(self.hostiles.alliance, uid, p["name"], wref, x, y, expect, me, now):

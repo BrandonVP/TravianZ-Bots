@@ -6,6 +6,7 @@
   there, until the army village has Barracks 10 and Stable 10;
 - scouts that do not come back are followed by a bigger party after half an hour, an hour, two hours; after
   four lost parties the village is left alone for a day; scouting is shared within the alliance (2026-12-14);
+  a village found too strong to strike is scouted again after a day, not every six hours;
 - a strike is at least three quarters of the army at home; two strikes a day on one player, the second from
   another bot (or the same one six hours later);
 - a player who attacks again (any player): 9 scouts first instead of 3, twice the scouts kept, the whole army,
@@ -13,7 +14,7 @@
 """
 import json, pathlib, tempfile, time
 from travbot import combat, plan as planmod, rules
-from travbot.army import Army, SCOUT_RETRY_S, SCOUT_REST_S, scout_retry_s
+from travbot.army import Army, SCOUT_RETRY_S, SCOUT_REST_S, SCOUT_STRONG_S, scout_retry_s
 from travbot.intel import Hostiles
 from travbot.roles import Roles
 
@@ -220,6 +221,27 @@ c9, army9 = bot("state-x", north, "AIx")
 army9.data["scouted"]["900"] = {"time": now - 60, "def_troops": {defender: 5000}, "info": ""}
 assert army9.strikes(villages(), coords, plan, "AIx", set(), pop) == [] and not c9.sent
 assert any("too strong" in e["text"] for e in army9.data["log"][-2:])
+# 2026-12-14: ... and it is not scouted again every six hours (each party rings the player's phone, and tells
+# the bots what they know already), but after a day; a new attack by its owner ends that at once
+assert army9.data["scouted"]["900"]["strong"]
+army9.data["skip"].clear(); army9.data["scouted"]["900"]["time"] = now - 7 * 3600
+assert army9.strikes(villages(), coords, plan, "AIx", set(), pop) == [] and not c9.sent
+army9.data["skip"].clear(); army9.data["scouted"]["900"]["time"] = now - SCOUT_STRONG_S - 60
+army9.strikes(villages(), coords, plan, "AIx", set(), pop)
+assert len(c9.sent) == 1 and c9.sent[-1]["spy"] == 1, c9.sent
+army9.data["scouting"].clear(); forget_sent(north, everything=True)
+army9.data["scouted"]["900"]["time"] = now - 7 * 3600
+army9.data["scouted"]["900"]["strong"] = now - 3600
+assert army9.strikes(villages(), coords, plan, "AIx", set(), pop) != [] and len(c9.sent) == 2, \
+    "he attacked after the village was found too strong: look again at six hours"
+army9.data["scouting"].clear(); forget_sent(north, everything=True)
+# the mark is the alliance's: set on the shared report, gone with the next report
+north2.note_scouted("900", {defender: 5000}, "", "AIRoman", now - 60)
+north.note_too_strong("900")
+assert north2.scouting()["900"]["strong"]
+north2.note_scouted("900", {defender: 5000}, "", "AIRoman", now - 30)
+assert "strong" not in north.scouting()["900"]
+forget_sent(north, everything=True)
 
 # the second strike of the day is another bot's; there is no third
 c2, army2 = bot("state-roman", north2, "AIRoman")

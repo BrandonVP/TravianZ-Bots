@@ -188,11 +188,24 @@ class Hostiles:
             rec = mine.setdefault(str(wref), {})
             rec.update({"time": now, "def_troops": def_troops, "info": info, "bot": bot,
                         "fails": rec.get("fails", 0) + 1 if def_troops is None else 0})
-            rec.pop("sent", None), rec.pop("sent_by", None)
+            rec.pop("sent", None), rec.pop("sent_by", None), rec.pop("strong", None)
             for w in [w for w, r in mine.items() if now - max(r.get("time", 0), r.get("sent", 0)) > 14 * 86400]:
                 del mine[w]
             _save(self.path, data)
             return rec["fails"]
+
+    def note_too_strong(self, wref, now=None):
+        """A bot found the village too strong to strike with the newest report: the alliance looks at it again
+        after a day (army.SCOUT_STRONG_S), not every six hours. A new report, or a new attack by its owner, ends
+        that."""
+        if self.alliance is None:
+            return
+        with _LOCK:
+            data = _load(self.path)
+            rec = (data.get("scouting") or {}).get(self.alliance, {}).get(str(wref))
+            if rec and rec.get("time") and not rec.get("strong"):
+                rec["strong"] = now or time.time()
+                _save(self.path, data)
 
     def tell_once(self, uid, victim, now=None):
         """True the first time a victim is to be told that this player was answered; True again only after the
