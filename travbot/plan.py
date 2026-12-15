@@ -204,6 +204,13 @@ DEFAULT_PLAN = {
         "human_gift_hours": 1.0,      # at most this many hours of the donor village's production
         "human_young_pop": 500,       # a member's village below this population counts as young
         "human_min_gift": 300,
+        # starter supplies (humans.starter_gifts, Brandon 2026-12-15): a new player who is playing and still under
+        # beginner's protection gets this much once a day from the nearest bot of the alliance (its own human
+        # members, and players in no alliance who started in its half of the map)
+        "starter": True,
+        "starter_each": 1000,         # wood, clay and iron, each
+        "starter_crop": 500,
+        "starter_every_h": 24,
         # for shipments to allies the donor keeps at least this share of its storage
         "ally_keep_share": 0.3,
     },
@@ -390,13 +397,15 @@ def validate(raw):
 
     share = raw.get("share")
     if isinstance(share, dict):
-        for key in ("enabled", "allies", "humans"):
+        for key in ("enabled", "allies", "humans", "starter"):
             if isinstance(share.get(key), bool):
                 plan["share"][key] = share[key]
         for key, lo, hi, cast in (("young_ratio", 0, 1, float), ("donor_keep_share", 0, 0.95, float),
                                   ("fill_to", 0.1, 1, float), ("min_shipment", 0, 100000, int),
                                   ("ally_keep_share", 0, 0.95, float), ("human_gift_hours", 0, 4, float),
-                                  ("human_young_pop", 0, 5000, int), ("human_min_gift", 0, 100000, int)):
+                                  ("human_young_pop", 0, 5000, int), ("human_min_gift", 0, 100000, int),
+                                  ("starter_each", 0, 2000, int), ("starter_crop", 0, 2000, int),
+                                  ("starter_every_h", 6, 168, float)):
             v = _num(share, key, lo, hi, cast)
             if v is not None:
                 plan["share"][key] = v

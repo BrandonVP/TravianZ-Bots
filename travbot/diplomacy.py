@@ -280,6 +280,13 @@ def template_letter(kind, ctx):
         return (f"Supplies for {ctx['village']}",
                 f"Greetings {ctx['to']},\n\nOur merchants are on the road to {ctx['village']} with {ctx['what']}. "
                 f"A young village needs a hand - use it well, and grow strong.\n\n{ctx['me']}")
+    if kind == "starter":
+        # the first of the daily shipments to a new player under beginner's protection (humans.starter_gifts)
+        return (f"Supplies for {ctx['village']}",
+                f"Greetings {ctx['to']},\n\nA new settlement needs a hand. Our merchants are on the road to "
+                f"{ctx['village']} with {ctx['what']}. While your beginner's protection lasts, more will follow "
+                f"now and then - use it well, and grow strong."
+                + ("" if ctx.get("member") else " You owe us nothing for it.") + f"\n\n{ctx['me']}")
     if kind == "reinforce":
         return (f"Help is on the way to {ctx['village']}",
                 f"Greetings {ctx['to']},\n\nOur scouts saw an enemy marching on {ctx['village']}. "

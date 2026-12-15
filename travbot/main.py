@@ -1211,6 +1211,8 @@ class Bot:
                 for who, victim in self.hostiles.observe(self.humans.ally):
                     log.info("hostile: %s attacks %s", who, victim)
                 all_actions += self.humans.gifts(self.client, seen, plan, self.client.user, self.coords, self.dry_run)
+                all_actions += self.humans.starter_gifts(self.client, seen, plan, self.client.user, self.coords,
+                                                         self.dry_run)
         except (requests.RequestException, GameError, ValueError, KeyError, TypeError) as e:
             log.warning("help for human members failed: %s", e)
         try:  # reports: what attackers sent, what our scouts saw
