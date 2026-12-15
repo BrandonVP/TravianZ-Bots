@@ -270,19 +270,22 @@ class HumanAllies:
                 if now < due + order.index(me) * STARTER_NEXT_BOT_S:
                     continue
                 ship = donor = slot = None
-                for v in donors[:2]:
+                why = []
+                for v in donors:
                     slot = rules.find_slot(v["state"], "Marketplace")
                     if v["id"] is not None:
                         client.select_village(v["id"])
                     market = client.market(slot)
                     if not market or market["merchants"] <= 0:
+                        why.append(f"{v['name']}: no merchants free")
                         continue
-                    ship = self._starter(client.village(), want, market["merchants"] * market["carry"],
-                                         (v.get("reserved") or {}).get("cost"))
+                    ship = self._starter(client.village(), want, market["merchants"] * market["carry"])
                     if ship:
                         donor = v
                         break
+                    why.append(f"{v['name']}: too little in stock or too few merchants")
                 if not ship:
+                    log.info("no starter supplies for %s this round (%s)", p["name"], "; ".join(why))
                     continue
                 what = join_list([f"{n} {k}" for k, n in ship.items() if n])
                 log.info("[%s] %sstarter supplies %s to %s's %s (%s|%s)%s", donor["name"],
@@ -310,11 +313,12 @@ class HumanAllies:
         return actions
 
     @staticmethod
-    def _starter(state, want, space, reserved_cost=None):
-        """The fixed shipment, less what the donor is saving for a building, fitting the merchants. None when
-        less than half of it can go (a poor village does not send a token)."""
-        ship = {k: max(0, min(want[k], int(state["resources"][k]["amount"]) - (reserved_cost or {}).get(k, 0)))
-                for k in RES}
+    def _starter(state, want, space):
+        """The fixed shipment, as far as the village has it and the free merchants carry it. None when less than
+        half of it can go (a poor village does not send a token). What the village is saving for a building is
+        NOT held back: a capital is always saving for something, and on the first morning (2026-12-15) that kept
+        the nearest bot from sending 3,500 out of 64,000."""
+        ship = {k: max(0, min(want[k], int(state["resources"][k]["amount"]))) for k in RES}
         total = sum(ship.values())
         if total > space > 0:
             ship = {k: int(n * space / total) for k, n in ship.items()}

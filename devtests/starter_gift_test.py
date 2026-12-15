@@ -6,6 +6,7 @@
   started in the other half, or the other alliance's members;
 - the nearest bot gives, from its richest village; a bot further away takes over an hour later;
 - a shipment the game refuses is tried again after two hours, not every round;
+- every village with a Marketplace is tried, richest first, and savings for a building do not hold it back;
 - one note, with the first shipment; a protected member no longer gets the old "young village" gift as well.
 """
 import json, pathlib, tempfile, time
@@ -156,8 +157,21 @@ assert len(marius.starter_gifts(cM, VILLAGES, plan, "AIMarius", {}, False)) == 2
 # a poor donor sends nothing rather than a token; one saving for a building keeps that
 assert HumanAllies._starter(STATES[3], {"wood": 1000, "clay": 1000, "iron": 1000, "crop": 500}, 20000) \
     == {"wood": 900, "clay": 900, "iron": 900, "crop": 500}
-assert HumanAllies._starter(state(600), {"wood": 1000, "clay": 1000, "iron": 1000, "crop": 500}, 20000,
-                            {"wood": 500, "clay": 500, "iron": 500, "crop": 500}) is None
+assert HumanAllies._starter(state(300), {"wood": 1000, "clay": 1000, "iron": 1000, "crop": 500}, 20000) is None
+# what a village is saving for a building does not hold the shipment back (a capital is always saving)
+saving = [dict(v, reserved={"name": "Palace", "cost": {k: 40000 for k in ("wood", "clay", "iron", "crop")}, "eta": 9})
+          for v in VILLAGES]
+for u in (36, 41):
+    age(u, DAY + 60)
+assert len(marius.starter_gifts(cM, saving, plan, "AIMarius", {}, False)) == 2
+# the richest village has no merchants free: the next one gives
+for u in (36, 41):
+    age(u, DAY + 60)
+free = cM.market
+cM.market = lambda slot: {"merchants": 0 if cM.selected == 1 else 20, "total": 20, "carry": 1000, "sending_to": set()}
+acts = marius.starter_gifts(cM, VILLAGES, plan, "AIMarius", {}, False)
+assert len(acts) == 2 and all(a["village"] == "village 2" for a in acts), acts
+cM.market = free
 assert HumanAllies._starter(STATES[1], {"wood": 1000, "clay": 1000, "iron": 1000, "crop": 500}, 1750) \
     == {"wood": 500, "clay": 500, "iron": 500, "crop": 250}
 
