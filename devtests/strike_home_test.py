@@ -4,15 +4,16 @@
   bots' (he may be their member); bots are never on it; neither is a player who has joined the alliance since;
 - a young account's army stands in its capital: the capital goes on training it and the strike leaves from
   there, until the army village has Barracks 10 and Stable 10;
-- scouts that do not come back are followed by a bigger party after half an hour;
+- scouts that do not come back are followed by a bigger party after half an hour, an hour, two hours; after
+  four lost parties the village is left alone for a day; scouting is shared within the alliance (2026-12-14);
 - a strike is at least three quarters of the army at home; two strikes a day on one player, the second from
   another bot (or the same one six hours later);
 - a player who attacks again (any player): 9 scouts first instead of 3, twice the scouts kept, the whole army,
   one more strike a day, hostile two days longer, and his other villages on the map become targets too.
 """
-import pathlib, tempfile, time
+import json, pathlib, tempfile, time
 from travbot import combat, plan as planmod, rules
-from travbot.army import Army, SCOUT_RETRY_S
+from travbot.army import Army, SCOUT_RETRY_S, SCOUT_REST_S, scout_retry_s
 from travbot.intel import Hostiles
 from travbot.roles import Roles
 
@@ -124,18 +125,82 @@ assert len(c.sent) == 1 and c.sent[0]["slots"] == {combat.slot_of(scout): 3} and
 assert acts[0]["village"] == "village 1"                        # from the capital, where the army is
 assert army.strikes(villages(), coords, plan, "AIBot", {"Brandon"}, pop) == []    # scouts on the way
 
+def forget_sent(h, everything=False):
+    """The parties that just left are no longer on their way (the reports are set by hand below).
+    `everything`: the alliance's shared scouting reports are forgotten too."""
+    data = json.loads(h.path.read_text(encoding="utf-8"))
+    for recs in data.get("scouting", {}).values():
+        for rec in recs.values():
+            rec.pop("sent", None)
+    if everything:
+        data.pop("scouting", None)
+    h.path.write_text(json.dumps(data), encoding="utf-8")
+
+
+assert north.scouting()["900"]["sent"] and north2.scouting()["900"]["sent"]   # the alliance knows a party left
+assert south.scouting() == {}                                                 # the other alliance does not
 # the scouts died: nothing for half an hour, then three times as many, then all that are left
-army.data["scouting"].clear()
+army.data["scouting"].clear(); forget_sent(north)
 army.data["scouted"]["900"] = {"time": now - 60, "def_troops": None, "info": ""}
 army.data["scout_fail"]["900"] = 1
 assert army.strikes(villages(), coords, plan, "AIBot", {"Brandon"}, pop) == []
 army.data["scouted"]["900"]["time"] = now - SCOUT_RETRY_S - 60
 army.strikes(villages(scouts=12), coords, plan, "AIBot", {"Brandon"}, pop)
 assert c.sent[-1]["slots"] == {combat.slot_of(scout): 9}, c.sent[-1]
-army.data["scouting"].clear()
+army.data["scouting"].clear(); forget_sent(north)
 army.data["scout_fail"]["900"] = 2
+n = len(c.sent)
+army.strikes(villages(scouts=12), coords, plan, "AIBot", {"Brandon"}, pop)
+assert len(c.sent) == n, "the second lost party is followed after an hour, not half an hour"
+army.data["scouted"]["900"]["time"] = now - 2 * SCOUT_RETRY_S - 60
 army.strikes(villages(scouts=12), coords, plan, "AIBot", {"Brandon"}, pop)
 assert c.sent[-1]["slots"] == {combat.slot_of(scout): 12}, c.sent[-1]
+
+# 2026-12-14: four parties died -> the village is left alone for a day, then one more party goes
+assert [scout_retry_s(f) for f in (1, 2, 3, 4, 13)] == [1800, 3600, 7200, SCOUT_REST_S, SCOUT_REST_S]
+army.data["scouting"].clear(); forget_sent(north)
+army.data["scout_fail"]["900"] = 4
+n = len(c.sent)
+for age in (SCOUT_RETRY_S + 60, 8 * 3600, SCOUT_REST_S - 600):
+    army.data["scouted"]["900"]["time"] = now - age
+    assert army.strikes(villages(scouts=200), coords, plan, "AIBot", {"Brandon"}, pop) == [] and len(c.sent) == n
+army.data["scouted"]["900"]["time"] = now - SCOUT_REST_S - 60
+army.strikes(villages(scouts=200), coords, plan, "AIBot", {"Brandon"}, pop)
+assert c.sent[-1]["slots"] == {combat.slot_of(scout): 81}, c.sent[-1]
+
+# 2026-12-14: scouting is shared within the alliance. The second North bot knows nothing of its own:
+cB, armyB = bot("state-roman", north2)
+forget_sent(north)
+assert armyB.strikes(villages(), coords, plan, "AIRoman", {"Brandon"}, pop) != [] and len(cB.sent) == 1
+assert armyB.strikes(villages(), coords, plan, "AIRoman", {"Brandon"}, pop) == []   # its own party is on its way
+armyB.data["scouting"].clear()
+assert army.strikes(villages(), coords, plan, "AIBot", {"Brandon"}, pop) == [], "another bot's party is on its way"
+army.data["scouted"].pop("900"); army.data["scout_fail"].clear(); army.data["scouting"].clear()
+# ... its scouts die: that loss counts for the first bot too, which waits instead of sending its own three
+assert north2.note_scouted("900", None, "", "AIRoman", now - 60) == 1
+assert army.strikes(villages(), coords, plan, "AIBot", {"Brandon"}, pop) == []
+assert north2.note_scouted("900", None, "", "AIRoman", now - SCOUT_RETRY_S - 60) == 2
+n = len(c.sent)
+assert army.strikes(villages(scouts=200), coords, plan, "AIBot", {"Brandon"}, pop) == [] and len(c.sent) == n
+north2.note_scouted("900", None, "", "AIRoman", now - 2 * SCOUT_RETRY_S - 60)
+army.strikes(villages(scouts=200), coords, plan, "AIBot", {"Brandon"}, pop)
+assert c.sent[-1]["slots"] == {combat.slot_of(scout): 81}, c.sent[-1]    # three lost: 27 times the first party
+# ... its scouts come back: the first bot strikes on that report without scouting, and scouts again only
+# when the report is six hours old
+forget_sent(north); army.data["scouting"].clear()
+assert north2.note_scouted("900", {defender: 100}, "", "AIRoman", now - 60) == 0
+n = len(c.sent)
+acts = army.strikes(villages(), coords, plan, "AIBot", {"Brandon"}, pop)
+assert len(c.sent) == n + 1 and c.sent[-1].get("spy") != 1, c.sent[-1]
+assert armyB.strikes(villages(), coords, plan, "AIRoman", {"Brandon"}, pop) != [] and cB.sent[-1].get("spy") != 1
+north2.note_scouted("900", {defender: 100}, "", "AIRoman", now - 7 * 3600)
+army.data["skip"].clear()
+army.strikes(villages(), coords, plan, "AIBot", {"Brandon"}, pop)
+assert c.sent[-1]["spy"] == 1 and c.sent[-1]["slots"] == {combat.slot_of(scout): 3}, c.sent[-1]
+# the rest of this file works on the first bot's own records again
+data = json.loads(north.path.read_text(encoding="utf-8")); data.pop("scouting"); data["strikes"] = []
+north.path.write_text(json.dumps(data), encoding="utf-8")
+army.data["skip"].clear()
 
 # the scouts came back: 100 defenders at home -> at least three quarters of the army goes, with the rams
 army.data["scouting"].clear()
@@ -214,13 +279,13 @@ raid(3, now - 2 * INCIDENT_GAP_S)                               # he attacks aga
 p = h.active(5)[60]
 assert h.level(p) == 1, p
 assert 60 in h.active(5, now + 6.5 * 86400) and 60 not in h.active(5, now + 7.5 * 86400)   # hostile 7 days now
-c5.sent.clear(); army5.data["scouting"].clear()
+c5.sent.clear(); army5.data["scouting"].clear(); forget_sent(h)
 army5.strikes(villages(scouts=20), coords, plan, "AIBot", set(), pop5, map_villages=MAP)
 got = sent_to(c5)
 assert got == [((-3, -4), 3, ((combat.slot_of(scout), 9),)), ((-2, -3), 3, ((combat.slot_of(scout), 9),))], got
 assert army5.threat == 1 and army5.targets(plan, "growth", 2)[scout] == 2 * plan["army"]["scouts"]
 # both villages scouted and weak: the whole army goes to the nearer one; three strikes a day on him now
-c5.sent.clear(); army5.data["scouting"].clear()
+c5.sent.clear(); army5.data["scouting"].clear(); forget_sent(h)
 for k in ("905", "910", "911", "912"):
     army5.data["scouted"][k] = {"time": now - 60, "def_troops": {defender: 10}, "info": ""}
 vs = villages()
@@ -242,6 +307,7 @@ for name in ("AIRoman", "AIThird", "AIFourth"):                 # two more bots 
 raid(4, now - 1)                                                # and again: level 2, 27 scouts if there are that many
 assert h.level(h.active(5)[60]) == 2
 c5.sent.clear(); army5.data["scouting"].clear(); army5.data["scouted"].clear(); army5.data["skip"].clear()
+forget_sent(h, everything=True)
 army5.strikes(villages(scouts=40), coords, plan, "AIBot", set(), pop5, map_villages=MAP)
 assert [x["slots"][combat.slot_of(scout)] for x in c5.sent] == [27, 13], c5.sent
 print("strike_home_test: ok")

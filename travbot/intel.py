@@ -158,6 +158,42 @@ class Hostiles:
             data["strikes"] = [s for s in data["strikes"] if now - s["time"] < 14 * 86400]
             _save(self.path, data)
 
+    # --- what the alliance's scouts saw: shared, so five bots do not each scout the same village (2026-12-14) ---
+
+    def scouting(self):
+        """{wref (str): record} for THIS bot's alliance. A record: "time" and "def_troops" of the newest report
+        (None: no scout came back), "info", "bot", "fails" (parties lost in a row, whichever bot sent them) and
+        "sent" (a party is on its way since then)."""
+        if self.alliance is None:
+            return {}
+        return (_load(self.path).get("scouting") or {}).get(self.alliance, {})
+
+    def note_scouts_sent(self, wref, bot, now=None):
+        if self.alliance is None:
+            return
+        with _LOCK:
+            data = _load(self.path)
+            rec = data.setdefault("scouting", {}).setdefault(self.alliance, {}).setdefault(str(wref), {})
+            rec["sent"], rec["sent_by"] = now or time.time(), bot
+            _save(self.path, data)
+
+    def note_scouted(self, wref, def_troops, info, bot, now=None):
+        """A scouting report came in (`def_troops` None: the party died). Returns the parties lost in a row."""
+        if self.alliance is None:
+            return 0
+        with _LOCK:
+            data = _load(self.path)
+            now = now or time.time()
+            mine = data.setdefault("scouting", {}).setdefault(self.alliance, {})
+            rec = mine.setdefault(str(wref), {})
+            rec.update({"time": now, "def_troops": def_troops, "info": info, "bot": bot,
+                        "fails": rec.get("fails", 0) + 1 if def_troops is None else 0})
+            rec.pop("sent", None), rec.pop("sent_by", None)
+            for w in [w for w, r in mine.items() if now - max(r.get("time", 0), r.get("sent", 0)) > 14 * 86400]:
+                del mine[w]
+            _save(self.path, data)
+            return rec["fails"]
+
     def tell_once(self, uid, victim, now=None):
         """True the first time a victim is to be told that this player was answered; True again only after the
         player has attacked once more. The strikes go on for `hostile_days`, one letter per strike was too many."""

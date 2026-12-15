@@ -12,7 +12,11 @@ Fair play (Brandon 2026-11-13: no heavy raiding of active players; "you want an 
   "strike" of one soldier of each kind;
 - a scouting run comes first, so the bots don't throw troops at an army they can't beat. Scouts that do not
   come back are followed by three times as many half an hour later (then all of them), not by the same three
-  every six hours: a player with a few scouts at home was safe from every strike.
+  every six hours: a player with a few scouts at home was safe from every strike. Three bigger parties go
+  (30 minutes, 1 hour, 2 hours apart); if those die too the village is left alone for a day (2026-12-14).
+- scouting is shared within the alliance (hostiles.json, travbot/intel.py): one bot's report, or its dead
+  scouts, counts for all of them, and no bot sends a party while another's is on its way (2026-12-14: five
+  North bots each scouted each of the main enemy's five villages every six hours).
 Catapults are trained from the relics phase for Etruscan (Natar) targets only (relics, Wonder support).
 
 A strike leaves from whichever village holds attack troops, strongest first, not only from the village with the
@@ -45,13 +49,21 @@ log = logging.getLogger("travbot")
 PHASE_ARMY = {"opening": 0, "second village": 0, "growth": 1.0, "relics": 2.0, "wonder": 3.0}
 PER_VILLAGE_CAP = 250        # attack units per village the bot owns, whatever the plan says (economy first)
 SCOUT_WAIT_S = 3 * 3600      # a scouting run without a report after this long counts as lost
-SCOUT_RETRY_S = 30 * 60      # scouts that died are followed by a bigger party after this
+SCOUT_RETRY_S = 30 * 60      # scouts that died are followed by a bigger party after this, twice as long each time
+SCOUT_TRIES = 3              # bigger parties sent after the first one died (30 min, 1 h, 2 h apart) ...
+SCOUT_REST_S = 24 * 3600     # ... then the village is left alone this long before one more party goes
 STRIKE_RETRY_S = 6 * 3600    # a target that was too strong / refused is looked at again after this
 EXACT_LEAD_S = 4             # a wave of a joint strike is sent this many seconds before its departure time ...
 EXACT_LATE_S = 30            # ... and not at all once it is this late (it would land alone)
 HOLD_S = 10 * 60             # a timed send due within this long is waited for instead of starting a round
 WAVE_MIN_SHARE = 0.7         # a wave leaves only with at least this share of the attack it pledged
 JOINT_MIN_ATTACK = 2000      # smaller armies are not pledged to a joint strike
+
+
+def scout_retry_s(fails):
+    """How long after a lost scouting party the next one leaves. Until 2026-12-14 it was always half an hour:
+    four North bots lost a party each at one well-guarded village every 45 minutes, for a day."""
+    return SCOUT_REST_S if fails > SCOUT_TRIES else SCOUT_RETRY_S * 2 ** max(0, fails - 1)
 
 
 def _load(path, default):
@@ -268,6 +280,12 @@ class Army:
                     self.data["scout_fail"][key] = self.data["scout_fail"].get(key, 0) + 1
                 else:
                     self.data["scout_fail"].pop(key, None)
+                if self.hostiles and not self.dry_run:   # the alliance's other bots need not scout it again
+                    fails = max(self.hostiles.note_scouted(key, d["def_troops"], d.get("info", "")[:200], self.c.user),
+                                self.data["scout_fail"].get(key, 0))
+                    if fails == SCOUT_TRIES + 1:
+                        self._note(f"{fails} scouting parties in a row did not come back ({topic}): "
+                                   f"the alliance sends the next one in {SCOUT_REST_S // 3600} hours")
                 asker = self.data.get("scout_requests", {}).pop(key, None)
                 if asker and not self.dry_run:
                     self._report_scouting(asker, topic, d)
@@ -290,6 +308,18 @@ class Army:
             log.warning("could not write to %s: %s", asker, e)
 
     # --- counter-strikes ------------------------------------------------------------------------------
+
+    def _scout_state(self, key, shared):
+        """(newest scouting result or None, parties lost in a row, when the last party left) for a village: this
+        bot's own records and the alliance's shared ones (Hostiles.scouting), whichever is newer."""
+        own, sh = self.data["scouted"].get(key), shared.get(key) or {}
+        fails = self.data["scout_fail"].get(key, 0)
+        seen = own
+        if sh.get("time") and (not own or sh["time"] > own["time"]):
+            seen, fails = sh, sh.get("fails", 0)   # another bot's report is the newer one
+        else:
+            fails = max(fails, sh.get("fails", 0))
+        return seen, fails, max(self.data["scouting"].get(key, 0), sh.get("sent", 0))
 
     def strikes(self, villages, coords, plan, me, member_names, map_pop, war_champ=None, map_villages=None):
         """Answer attacks on the alliance from every village with attack troops at home, the strongest first.
@@ -322,6 +352,7 @@ class Army:
         bot_capped = len(self.hostiles.strikes_since(now - 86400, bot=me)) >= per_bot
         actions = []
         scout = combat.SCOUTS.get(self.tribe)
+        shared = self.hostiles.scouting()   # what the alliance's other bots have scouted, or have on the way
         player_pop = {}   # owner name -> population of their villages on the bot's map
         for w, mv in (map_villages or {}).items():
             if mv.get("owner"):
@@ -366,14 +397,16 @@ class Army:
                     continue
                 if 0 < player_pop.get(p["name"], 0) < cfg["min_player_pop"]:
                     continue   # a small player is left alone, whatever they did
-                seen = self.data["scouted"].get(key)
+                # one report serves the whole alliance: a village is scouted again only when the newest report,
+                # whichever bot's, is too old, and not while any bot's party is on its way
+                seen, fails, on_way = self._scout_state(key, shared)
                 lost = bool(seen) and seen["def_troops"] is None   # the last scouts did not come back
-                if not seen or now - seen["time"] > (SCOUT_RETRY_S if lost else cfg["scout_max_age_h"] * 3600):
-                    if now - self.data["scouting"].get(key, 0) < SCOUT_WAIT_S:
+                if not seen or now - seen["time"] > (scout_retry_s(fails) if lost
+                                                     else cfg["scout_max_age_h"] * 3600):
+                    if now - on_way < SCOUT_WAIT_S:
                         continue  # scouts on the way
                     # three times as many for every party that died and for every level of a repeat attacker
-                    n = min(scouts_home,
-                            cfg["scouts_per_run"] * 3 ** min(self.data["scout_fail"].get(key, 0) + lvl, 3))
+                    n = min(scouts_home, cfg["scouts_per_run"] * 3 ** min(fails + lvl, 3))
                     if n >= cfg["scouts_per_run"]:
                         sent = self._send(v, x, y, 3, {combat.slot_of(scout): n},
                                           f"scout {p['name']}'s village ({x}|{y})", spy=1)
@@ -382,9 +415,11 @@ class Army:
                             scouts_home -= n
                         if not self.dry_run:
                             self.data["scouting"][key] = int(now)
+                            self.hostiles.note_scouts_sent(key, me, now)
+                            shared.setdefault(key, {})["sent"] = now
                     continue
                 if lost:
-                    continue   # nothing known yet; the bigger scouting party goes after SCOUT_RETRY_S
+                    continue   # nothing known yet; the next scouting party goes after scout_retry_s()
                 if not offence:
                     continue   # the army has left this round; the other villages are still scouted
                 inf, cav = combat.attack_power(offence)
