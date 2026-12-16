@@ -11,7 +11,7 @@ gifts      a member in the focus gets resources once a day, across all bots (sha
            folders): up to `human_gift_max` in all, most of what the village is LOWEST on (the game's feed gives
            a human member's stores; until 2026-12-16 the gift was an hour of whatever the donor produced, and a
            member short of clay got iron twice), never filling a resource past GIFT_FILL of the village's
-           storage, never below the donor's reserve. The nearest bot gives, from the village that holds most
+           storage. The nearest bot gives, from the village that holds most
            of what is wanted; a bot that cannot give at least half of it gives nothing, and the next nearest
            takes over an hour later. A short template note goes with the first gift
            and then at most once a week (the letters in care.py say the rest).
@@ -241,20 +241,21 @@ class HumanAllies:
 
     @staticmethod
     def _gift(state, sp, space, target=None):
-        """What one shipment holds: up to `human_gift_max` in all and what the free merchants carry, never
-        below the donor's reserve. When the game says what the receiving village holds (`target` with "res",
+        """What one shipment holds: up to `human_gift_max` in all and what the free merchants carry. When the game says what the receiving village holds (`target` with "res",
         "store", "granary"), the gift goes to what stands LOWEST there: the levels are raised together from the
         bottom, like water poured into the lowest of four glasses, and no resource is filled past GIFT_FILL of
         its storage. Otherwise two parts each of wood, clay and iron to one of crop.
         A donor that cannot give at least half of that gives nothing - it does not send iron in place of the
-        clay that is wanted; another village or the next bot may have it. What the donor is saving for a
-        building is not held back (see _starter). None if not worth sending."""
+        clay that is wanted; another village or the next bot may have it.
+        The donor holds nothing back, as with the starter supplies (_starter). Until 2026-12-16 it kept 30% of
+        its storage, which sounds careful and meant that clay and wood were never given: the bots' warehouses
+        hold up to a million and their villages a few thousand of each, because they build with all they have,
+        while iron and crop pile up - so a member short of clay was sent iron. A gift is an hour or so of one
+        village's production; the building it delays is not worth a rule. None if not worth sending."""
         budget = min(int(sp.get("human_gift_max", 0)), int(space))
         if budget <= 0:
             return None
-        keep_share = max(sp["donor_keep_share"], sp.get("ally_keep_share", 0))
-        have = {k: max(0, int(state["resources"][k]["amount"] - keep_share * state["resources"][k]["cap"]))
-                for k in RES}
+        have = {k: max(0, int(state["resources"][k]["amount"])) for k in RES}
         res = (target or {}).get("res")
         if res and target.get("store") and target.get("granary"):
             cap = {k: target["granary"] if k == "crop" else target["store"] for k in RES}

@@ -137,12 +137,15 @@ ok(HumanAllies._gift(STATES[1], sp, 20000, almost) == {"wood": 1000, "clay": 100
 ok(HumanAllies._gift(STATES[1], sp, 20000, {"name": "x"}) == {"wood": 1142, "clay": 1142, "iron": 1142, "crop": 571},
    "the game does not say what the village holds: an even split, less crop")
 ok(HumanAllies._gift(STATES[1], sp, 1500, target) == {"wood": 0, "clay": 1500, "iron": 0, "crop": 0}, "what the merchants carry")
-poor = state({"wood": 60000, "clay": 24500, "iron": 60000, "crop": 60000})      # keeps 30% of 80,000 = 24,000
+poor = state({"wood": 60000, "clay": 500, "iron": 60000, "crop": 60000})
 ok(HumanAllies._gift(poor, sp, 20000, target) is None, "a donor short of clay does not send iron in its place")
-half = state({"wood": 60000, "clay": 26500, "iron": 60000, "crop": 60000})
-ok(HumanAllies._gift(half, sp, 20000, target) == {"wood": 0, "clay": 2500, "iron": 0, "crop": 0},
-   "never below the donor's reserve")
-ok(HumanAllies._gift(state(24100), sp, 20000, target) is None, "a donor with nothing to spare sends no token")
+half = state({"wood": 60000, "clay": 2500, "iron": 60000, "crop": 60000})
+ok(HumanAllies._gift(half, sp, 20000, target) == {"wood": 0, "clay": 2500, "iron": 0, "crop": 0}, "what it has, when that is half or more")
+# a bot's village as they really stand (AILucius, 2026-12-16): a warehouse for a million, a few thousand in it
+real = state({"wood": 7275, "clay": 5753, "iron": 7328, "crop": 3835}, cap=379000)
+ok(HumanAllies._gift(real, sp, 20000, target) == {"wood": 0, "clay": 4000, "iron": 0, "crop": 0},
+   "a nearly empty giant warehouse still gives the clay (a reserve of 30% of storage never could)")
+ok(HumanAllies._gift(state(100), sp, 20000, {"name": "x"}) is None, "a donor with next to nothing sends no token")
 ok(HumanAllies._gift(STATES[1], planmod.validate({"share": {"human_gift_max": 9000}})["share"], 20000, target)
    == {"wood": 0, "clay": 9000, "iron": 0, "crop": 0}, "the size is a setting")
 
@@ -188,8 +191,8 @@ ok(len(lucius.gifts(cL, VILLAGES, plan, "AILucius", {}, False)) == 1 and len(cL.
 cB.merchants = 20
 # the village that holds what is wanted gives, not the one that is richest in everything else
 age(DAY + 60, "gift")
-STATES[3] = state({"wood": 70000, "clay": 24500, "iron": 70000, "crop": 70000})
-STATES[4] = state({"wood": 25000, "clay": 60000, "iron": 25000, "crop": 25000})
+STATES[3] = state({"wood": 70000, "clay": 500, "iron": 70000, "crop": 70000})
+STATES[4] = state({"wood": 2500, "clay": 6000, "iron": 2500, "crop": 2500})
 picky = [{"id": 3, "name": "rich but no clay", "state": STATES[3], "reserved": None},
          {"id": 4, "name": "the clay pit", "state": STATES[4], "reserved": None}]
 acts = aibot.gifts(cB, picky, plan, "AIBot", {}, False)
