@@ -237,6 +237,12 @@ def _your(village):
     return village if "'s " in f"{village} ".lower() else f"your {village}"
 
 
+def own_name(village, owner):
+    """A village named in a letter to its owner: "Nova Roma", but "your village" for the game's default name
+    ("Livia's village": nobody is written to about "Livia's village" when they are Livia)."""
+    return "your village" if village.strip().lower() in (f"{owner}'s village".lower(), f"{owner}s village".lower()) else village
+
+
 def template_letter(kind, ctx):
     """Plain letters for when the AI writer is unavailable."""
     if kind == "invite":
@@ -279,6 +285,7 @@ def template_letter(kind, ctx):
     if kind == "gift":
         # the first gift and then at most one note a week (humans.gifts); "most": what the shipment is mostly made of
         most = f" Mostly {ctx['most']} this time." if ctx.get("most") else ""
+        ctx = dict(ctx, village=own_name(ctx["village"], ctx["to"]))
         if ctx.get("again"):
             return (f"More supplies for {ctx['village']}",
                     f"Greetings {ctx['to']},\n\nMy merchants are on the road to {ctx['village']} again, with "
@@ -290,9 +297,11 @@ def template_letter(kind, ctx):
     if kind == "checkin":
         # once, to a member the bots look after (travbot/care.py): how they are doing and exactly what they can
         # ask for - each line is something letters.py / asks.py really do
+        ctx = dict(ctx, village=own_name(ctx["village"], ctx["to"]))
         where = f"{ctx['village']} ({ctx['x']}|{ctx['y']})"
-        near = (f"My nearest village is about {ctx['squares']} squares from you, so I see how it grows: "
-                if ctx.get("squares") else "I have watched it grow: ")
+        where = where[0].upper() + where[1:]
+        near = (f"My nearest village is about {ctx['squares']} squares from yours, and I see how it grows. "
+                if ctx.get("squares") else "I have watched your village grow. ")
         text = (f"Greetings {ctx['to']},\n\n" + ("I should have written sooner. " if ctx.get("late") else "")
                 + f"{near}{where} stands at {ctx['pop']:,} "
                 f"people now, and you have built it steadily. How are you getting on? Is anything holding you back?\n\n")

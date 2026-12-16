@@ -265,7 +265,7 @@ ok(Care(fresh).after_round(False, T) == [] and not fresh.client.letters, "joined
 ok(cN.after_round(False, T) == [("Caesar", "check-in")] and len(near.client.letters) == 1)
 to, subject, text = near.client.letters[0]
 ok(to == "Caesar" and subject == "How are things at Caesarburg?", subject)
-for must in ("Greetings Caesar,", "I should have written sooner", "Caesarburg (-9|17)", "338 people", "about 4 squares", "Resources -", "Defenders -",
+for must in ("Greetings Caesar,", "I should have written sooner", "Caesarburg (-9|17) stands at 338 people", "about 4 squares", "Resources -", "Defenders -",
              "Scouts -", "An attack together -", "once a day", "honestly yes or no", "the second my troops land"):
     ok(must in text, f"check-in letter lacks: {must}")
 ok(text.rstrip().endswith("AIBot") and len(text) < 1700, len(text))
@@ -274,6 +274,15 @@ ok(cN.after_round(False, T + 600) == [] and cF.after_round(False, T + 600) == []
 led = json.loads((root2 / "human_gifts.json").read_text())["34"]
 ok(led["news_pop"] == 338 and led["news_members"] == 4 and led["news_ally_pop"] == 7538 and led["checkin"] == T, led)
 print("--- the check-in letter ---\n" + text + "\n---")
+
+# a village that still has the game's default name is "your village" in a letter to its owner
+from travbot.diplomacy import own_name, template_letter
+s, x = template_letter("checkin", {"me": "AIBot", "to": "Caesar", "village": "Caesar's village", "x": -9, "y": 17,
+                                   "pop": 338, "squares": 4, "late": True})
+ok(s == "How are things at your village?" and "Your village (-9|17) stands at 338 people" in x and "Caesar's village" not in x, x)
+s, x = template_letter("gift", {"me": "AIBot", "to": "Caesar", "village": "Caesar's village", "what": "4,000 clay", "most": "clay"})
+ok(s == "Supplies for your village" and "on the road to your village with 4,000 clay. Mostly clay" in x, x)
+ok(own_name("Nova Roma", "Caesar") == "Nova Roma" and own_name("Livia's village", "Caesar") == "Livia's village")
 
 # requests switched off in the plan: the letter does not offer them
 ok("Resources -" not in __import__("travbot.diplomacy", fromlist=["x"]).template_letter(

@@ -28,7 +28,7 @@ import time
 import requests as http
 
 from . import humans, llm
-from .diplomacy import join_list, template_letter
+from .diplomacy import join_list, own_name, template_letter
 from .mailer import AWAKE_FROM, AWAKE_TO, TRIBES
 
 log = logging.getLogger("travbot")
@@ -142,7 +142,8 @@ class Care:
         out = []
         size, was = sum(v["pop"] for v in m["villages"]), rec.get("news_pop")
         days = max(1, round((now - rec.get("news_at", now)) / 86400))
-        whose = home["name"] if len(m["villages"]) == 1 else f"Your {len(m['villages'])} villages"
+        whose = own_name(home["name"], m["name"]) if len(m["villages"]) == 1 else f"Your {len(m['villages'])} villages"
+        whose = whose[0].upper() + whose[1:]
         if was is not None and size > was:
             out.append(f"{whose} grew from {was:,} to {size:,} people in the {_days(days)} since I last wrote."
                        if len(m["villages"]) == 1 else
