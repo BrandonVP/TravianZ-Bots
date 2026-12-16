@@ -9,7 +9,8 @@ focus      (Brandon 2026-12-16: "focusing on the lowest active player or a few p
            below and the letters in travbot/care.py go to them.
 gifts      a member in the focus gets resources once a day, across all bots (shared ledger next to the state
            folders): up to `human_gift_max` in all, most of what the village is LOWEST on (the game's feed gives
-           a human member's stores; until 2026-12-16 the gift was an hour of whatever the donor produced, and a
+           a human member's stores as they stand at that moment; while they are full the gift waits, because
+           the game sends home what does not fit; until 2026-12-16 the gift was an hour of whatever the donor produced, and a
            member short of clay got iron twice), never filling a resource past GIFT_FILL of the village's
            storage. The nearest bot gives, from the village that holds most
            of what is wanted; a bot that cannot give at least half of it gives nothing, and the next nearest
@@ -74,6 +75,7 @@ class HumanAllies:
         self.ledger_path = state_dir.parent / "human_gifts.json"
         self.ally = None
         self._looked_after = None   # names last logged (so the log says when the focus changes)
+        self._full = set()          # members whose storage was full last round (logged once, not every round)
 
     def refresh(self, client):
         """Read the alliance feed once per round (None when not in an alliance or the game has no feed)."""
@@ -188,6 +190,17 @@ class HumanAllies:
                           rec.get("gift_refused", 0) + STARTER_RETRY_S)
                 if now < due + order.index(me) * STARTER_NEXT_BOT_S:
                     continue
+                # nothing fits: the game delivers only what the storage holds and the rest rides home (of 896
+                # sent to one member in three days, 41 arrived). The gift stays due, and goes in the round after
+                # the member has built with what they have - which is when they are at the game to see it come.
+                unlimited = {"resources": {k: {"amount": 10 ** 9, "cap": 10 ** 9} for k in RES}}
+                if not self._gift(unlimited, sp, sp["human_gift_max"], target):
+                    if m["uid"] not in self._full:
+                        self._full.add(m["uid"])
+                        log.info("no supplies for %s for now: %s is full (the gift goes when there is room)",
+                                 m["name"], target["name"])
+                    continue
+                self._full.discard(m["uid"])
                 # the village that can give most of what is wanted first (of two that can, the richer); one
                 # that cannot give it is not asked at all
                 able = [(v, self._gift(v["state"], sp, sp["human_gift_max"], target)) for v in donors]

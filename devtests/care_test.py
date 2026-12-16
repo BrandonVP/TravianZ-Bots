@@ -208,6 +208,18 @@ ok(aibot.gifts(cB, VILLAGES, plan, "AIBot", {}, False) == [], "not again at once
 age(STARTER_RETRY_S + 60, "gift_refused")
 ok(len(aibot.gifts(cB, VILLAGES, plan, "AIBot", {}, False)) == 1)
 
+# the member's storage is full (away since the morning): nothing is sent to ride home again; the gift stays due
+# and goes in the round after there is room
+age(DAY + 60, "gift")
+brim = north()
+brim["members"][2]["villages"][0].update(res={k: 39000 for k in ("wood", "clay", "iron", "crop")})
+h, c = helper(root, "state", "AIBot", brim)
+ok(h.gifts(c, VILLAGES, plan, "AIBot", {}, False) == [] and not c.sent and 34 in h._full, "full: nothing sent")
+brim["members"][2]["villages"][0]["res"]["clay"] = 2000          # he came back and built
+h.refresh(c)
+acts = h.gifts(c, VILLAGES, plan, "AIBot", {}, False)
+ok(len(acts) == 1 and c.sent == [((-9, 17), {"wood": 0, "clay": 4000, "iron": 0, "crop": 0})] and 34 not in h._full, c.sent)
+
 # nothing into a village under attack; nothing from a village under attack; a protected member: the starter supplies
 age(DAY + 60, "gift")
 h, c = helper(root, "state", "AIBot", north(incoming=[{"to": 3400, "arrives": now + 600}]))

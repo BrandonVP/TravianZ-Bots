@@ -165,7 +165,9 @@ only members smaller than the alliance's bots are on average (`HumanAllies.focus
 days drops out.
 - Supplies, once a day across all bots: up to `share.human_gift_max` (4,000) in all, put where the member's
   village stands lowest (the game's alliance feed gives a human member's stores: `res`, `store`, `granary`),
-  never past 80% of its storage. The donor holds nothing back for this (a reserve of 30% of storage meant clay
+  never past 80% of its storage. The feed gives the stores as they stand at that moment (the game delivers
+  only what fits and sends the rest home: of 896 sent to one member in three days, 41 arrived); while the
+  village is full the gift waits and goes in the round after there is room. The donor holds nothing back for this (a reserve of 30% of storage meant clay
   and wood were never given: the bots' warehouses are huge and nearly empty of both). The nearest bot gives, from the village that
   holds most of what is wanted; a bot that cannot give half of it gives nothing and the next nearest takes over
   an hour later. With an older game that does not give the stores: two parts each of wood, clay and iron to one
