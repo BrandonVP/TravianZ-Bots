@@ -20,6 +20,12 @@ How it runs (shared file ops.json next to the state folders; every bot thread re
      schedules its departure for landing minus its own march (Army.schedule, sent to the second by
      Army.run_due). Waves land WAVE_GAP_S apart.
 A gathering that never reaches "go" ends after OP_MAX_AGE_S; the village is then left alone for COOLDOWN_S.
+
+An operation a member asked for by letter (travbot/asks.py, 2026-12-16) carries "ask": {"bot", "member"}. The
+other bots pledge to it as usual, but only the bot that was asked can let it go (decide(approved=True)) or call
+it off: the calculator has to pass it first, and then that bot's own judgment. It may carry "land_at", the
+landing time the member asked for (kept when the armies can make it), and "etruscan": then the last wave
+brings its catapults. Every wave notes whether it left and what its report said (note_wave).
 """
 import json
 import threading
@@ -37,6 +43,7 @@ WAVE_GAP_S = 3             # seconds between two waves landing
 COOLDOWN_S = 12 * 3600     # after an operation (gone or called off) the village is not proposed again this long
 MAX_LOSS_RATIO = 1.5       # go only if the alliance loses at most this much per resource the defender loses
                            # (ten bots make ten times a player's income: an even trade and worse still pays)
+SMALL_LOSS_SHARE = 0.03    # ... or next to nothing: an empty village has nothing to lose, and is still worth a strike
 MAX_WAVES = 8
 KEEP_S = 3 * 86400         # finished operations are kept this long (the cooldown and the status page read them)
 
@@ -89,6 +96,22 @@ def best_order(pledges, defenders, margin=1.0):
     return best if best else (None, {"won": False, "used": 0, "our_loss": 0, "their_loss": 0})
 
 
+def acceptable(order, res):
+    """The waves win, at a price the alliance accepts."""
+    if not order or not res.get("won"):
+        return False
+    if res["our_loss"] <= MAX_LOSS_RATIO * res["their_loss"]:
+        return True
+    return res["our_loss"] <= SMALL_LOSS_SHARE * sum(value(p["force"]) for p in order)
+
+
+def _weigh(op, margin, now):
+    """(pledges that still count, the order to send them in or None, simulate() result)."""
+    fresh = [p for p in op["pledges"].values() if now - p["time"] <= PLEDGE_MAX_AGE_S and p.get("travel")]
+    order, res = best_order(fresh, op["defenders"], margin)
+    return fresh, order, res
+
+
 class Ops:
     def __init__(self, root):
         self.path = root / "ops.json"
@@ -117,9 +140,10 @@ class Ops:
                 op.update(state="done", ended=now)
         data["ops"] = [op for op in data["ops"] if op["state"] in ("gathering", "go") or now - op.get("ended", now) < KEEP_S]
 
-    def propose(self, alliance, uid, name, wref, x, y, defenders, by, now=None):
+    def propose(self, alliance, uid, name, wref, x, y, defenders, by, now=None, extra=None):
         """Start gathering for a strike on this village unless one is open or just over. Returns the
-        operation when a new one was started, else None."""
+        operation when a new one was started, else None. `extra`: more fields for the operation ("ask",
+        "land_at", "etruscan", "village")."""
         now = now or time.time()
         with _LOCK:
             data = self._load()
@@ -130,7 +154,7 @@ class Ops:
                     return None
             op = {"id": data["next_id"], "alliance": str(alliance), "uid": uid, "name": name, "wref": int(wref),
                   "x": x, "y": y, "defenders": {str(u): n for u, n in defenders.items()}, "by": by,
-                  "created": now, "state": "gathering", "pledges": {}}
+                  "created": now, "state": "gathering", "pledges": {}, **(extra or {})}
             data["next_id"] += 1
             data["ops"].append(op)
             self._save(data)
@@ -185,26 +209,83 @@ class Ops:
                         out[w["vid"]] = op["id"]
         return out
 
-    def decide(self, op_id, margin, now=None):
+    def find(self, alliance, wref):
+        """The alliance's newest operation on this village, whatever its state, or None."""
+        mine = [op for op in self._load()["ops"] if op["alliance"] == str(alliance) and op["wref"] == int(wref)]
+        return max(mine, key=lambda op: op["created"]) if mine else None
+
+    def get(self, op_id):
+        return next((op for op in self._load()["ops"] if op["id"] == op_id), None)
+
+    def evaluate(self, op_id, margin, now=None):
+        """What decide() would say now, without letting the operation go: (operation, the waves pass the
+        calculator, simulate() result, [bots whose waves are needed])."""
+        now = now or time.time()
+        with _LOCK:
+            data = self._load()
+            op = next((o for o in data["ops"] if o["id"] == op_id), None)
+            if op is None or op["state"] != "gathering":
+                return op, False, None, []
+            fresh, order, res = _weigh(op, margin, now)
+            op["last_try"] = {"time": now, "pledges": len(fresh), **res}
+            self._save(data)
+            return op, acceptable(order, res), res, [p["bot"] for p in order or []]
+
+    def decide(self, op_id, margin, now=None, approved=False):
         """Once the gathering time is over: go if the pledged waves kill the defenders at an acceptable price.
-        Returns the operation (state "go" with "land" and "waves" when it goes)."""
+        Returns the operation (state "go" with "land" and "waves" when it goes). An operation a member asked
+        for goes only with `approved` (the asked bot's call, travbot/asks.py)."""
         now = now or time.time()
         with _LOCK:
             data = self._load()
             op = next((o for o in data["ops"] if o["id"] == op_id), None)
             if op is None or op["state"] != "gathering" or now - op["created"] < GATHER_S:
                 return op
-            fresh = [p for p in op["pledges"].values() if now - p["time"] <= PLEDGE_MAX_AGE_S and p.get("travel")]
-            order, res = best_order(fresh, op["defenders"], margin)
+            if op.get("ask") and not approved:
+                return op
+            fresh, order, res = _weigh(op, margin, now)
             op["last_try"] = {"time": now, "pledges": len(fresh), **res}
-            if order and res["our_loss"] <= MAX_LOSS_RATIO * res["their_loss"]:
-                land = now + max(p["travel"] for p in order) + GO_BUFFER_S
+            if acceptable(order, res):
+                # the hour the member asked for when the armies can make it, else as soon as they can
+                land = max(now + max(p["travel"] for p in order) + GO_BUFFER_S, op.get("land_at") or 0)
+                last = len(order) - 1
                 op.update(state="go", land=land, result=res, waves=[
-                    {"bot": p["bot"], "vid": p["vid"], "vname": p["vname"], "slots": p["slots"], "force": p["force"],
-                     "travel": p["travel"], "land": land + i * WAVE_GAP_S,
-                     "depart": land + i * WAVE_GAP_S - p["travel"]} for i, p in enumerate(order)])
+                    # catapults (form slot 8, Etruscan targets) ride with the wave that wins, not with those
+                    # that die breaking the defence
+                    {"bot": p["bot"], "vid": p["vid"], "vname": p["vname"],
+                     "slots": {s: n for s, n in p["slots"].items() if str(s) != "8" or i == last},
+                     "force": p["force"], "travel": p["travel"], "land": land + i * WAVE_GAP_S,
+                     "depart": land + i * WAVE_GAP_S - p["travel"],
+                     **({"ctar1": p["ctar1"]} if p.get("ctar1") and i == last else {})}
+                    for i, p in enumerate(order)])
             self._save(data)
             return op
+
+    def call_off(self, op_id, why, now=None):
+        """End a gathering operation (the asked bot said no, or its armies do not add up)."""
+        now = now or time.time()
+        with _LOCK:
+            data = self._load()
+            for op in data["ops"]:
+                if op["id"] == op_id and op["state"] == "gathering":
+                    op.update(state="off", ended=now, why=why)
+                    self._save(data)
+                    return True
+        return False
+
+    def note_wave(self, op_id, bot, **info):
+        """A bot's word on its own wave of an operation that went: left=True/False (with why), and later
+        result={"sent", "dead", "defenders", "def_dead"} from its battle report."""
+        with _LOCK:
+            data = self._load()
+            for op in data["ops"]:
+                if op["id"] == op_id:
+                    for w in op.get("waves", []):
+                        if w["bot"] == bot:
+                            w.update(info)
+                            self._save(data)
+                            return True
+        return False
 
     def summary(self, alliance, now=None):
         """Short lines for the status page and the log."""

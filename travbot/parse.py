@@ -665,9 +665,10 @@ def parse_report_detail(html):
     vil = head.find("a", href=re.compile(r"karte\.php\?d=\d+")) if head else None
     base["attacker_uid"] = int(re.search(r"uid=(\d+)", uid["href"]).group(1)) if uid else None
     base["attacker_wref"] = int(re.search(r"d=(\d+)", vil["href"]).group(1)) if vil else None
-    troops, hidden = {}, False
+    troops, hidden, fallen = {}, False, 0
     for d in soup.find_all("table", class_="defender"):
-        ids, dtroops, _ = _report_rows(d)
+        ids, dtroops, ddead = _report_rows(d)
+        fallen += sum(int(c) for c in ddead if c.isdigit())
         for i, u in enumerate(ids):
             if i < len(dtroops):
                 if dtroops[i] == "?":
@@ -675,6 +676,7 @@ def parse_report_detail(html):
                 elif dtroops[i].isdigit() and int(dtroops[i]):
                     troops[u] = troops.get(u, 0) + int(dtroops[i])
     base["def_troops"] = None if hidden else troops
+    base["def_dead"] = None if hidden else fallen   # defenders that fell, all kinds together
     info = ""
     for th in soup.select("tbody.goods th"):
         if th.get_text(strip=True).lower().startswith("information"):

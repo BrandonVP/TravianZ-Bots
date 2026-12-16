@@ -1,4 +1,5 @@
-"""Unit ids -> names for the three classic tribes (ids as in the game: (tribe-1)*10 + 1..10).
+"""Unit ids -> names (ids as in the game: (tribe-1)*10 + 1..10). The bots are Romans, Teutons or Gauls; the
+other rows (2026-12-16) are what their scouts see in other players' villages, for the letters about it.
 
 Empires of Rome names (renamed 2026-10-24); keep in step with U1..U30 in the game's
 GameEngine/Lang/en.php. Used only for logs, the status page and the advisor prompt -
@@ -12,6 +13,17 @@ _NAMES = {
         "Teutonic Knight", "Ram", "Catapult", "Chief", "Settler"],
     3: ["Phalanx", "Swordsman", "Pathfinder", "Gallic Horseman", "Mounted Druid",
         "Noble Cavalry", "Ram", "Trebuchet", "Chieftain", "Settler"],
+    4: ["Rat", "Scorpion", "Viper", "Vulture", "Wild Boar", "Wolf", "Bear", "Nile Crocodile", "Lion", "Elephant"],
+    5: ["Pikeman", "Etruscan Warlord", "Guardsman", "Hawk Rider", "Axe Cavalry",
+        "Etruscan Knight", "War Elephant", "Ballista", "Lucumo", "Etruscan Settler"],
+    6: ["Hun Warrior", "Scout Rider", "Horse Archer", "Steppe Rider", "Hun Lancer",
+        "Elite Rider", "Ram", "Catapult", "Tribal Chief", "Hun Settler"],
+    7: ["Armed Slave", "Egyptian Fighter", "Temple Guardian", "Horse Scout", "Chariot",
+        "Royal Chariot", "Ram", "Catapult", "Nomarch", "Egyptian Settler"],
+    8: ["Spartan Hoplite", "Agoge Warrior", "Homoioi", "Perioikoi Scout", "Spartan Rider",
+        "Hippeis", "Ram", "Catapult", "Ephor", "Spartan Settler"],
+    9: ["Viking Raider", "Viking Scout", "Axeman", "Berserker", "Viking Rider",
+        "Huscarl", "Ram", "Catapult", "Jarl", "Viking Settler"],
 }
 
 _PLURALS = {
@@ -21,6 +33,8 @@ _PLURALS = {
     "Phalanx": "Phalanxes", "Swordsman": "Swordsmen", "Gallic Horseman": "Gallic Horsemen",
     "Mounted Druid": "Mounted Druids", "Noble Cavalry": "Noble Cavalry",
     "Funditor": "Funditores", "Bowman": "Bowmen", "Hunter": "Hunters",
+    "Wolf": "Wolves", "Pikeman": "Pikemen", "Guardsman": "Guardsmen", "Axe Cavalry": "Axe Cavalry",
+    "Homoioi": "Homoioi", "Hippeis": "Hippeis",
 }
 
 

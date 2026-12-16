@@ -30,6 +30,7 @@ Status page: **http://192.168.68.205:8090/** (refreshes every minute; also `/sta
 | `travbot/intel.py` | the hostile list: who attacked a bot or an alliance member (shared `hostiles.json`) |
 | `travbot/combat.py`, `unitstats.py` | rough battle estimates from the game's unit stats |
 | `travbot/letters.py` | members' letters become requests: resources, defenders, scouts, attacks |
+| `travbot/asks.py` | an attack a member asked for: scouts first, the alliance's armies counted, a yes or no by letter |
 | `travbot/wonder.py` | resources and troops for members' Wonder and relic villages |
 | `state*/bot-account.json` | bot login (keep private - all `state*` folders are git-ignored) |
 | `state*/diplomacy.json` | alliance role (founder or member) |
@@ -141,6 +142,19 @@ lists what is asked (resources, reinforce, scout, attack; coordinates and "land 
 check it (member, their own village, hostile or Etruscan target for attacks, `per_member_per_day`), the bot acts
 now or schedules the send so the troops land on time (travel time from the confirmation page), and the reply is
 written afterwards from what was really done. Requested scouting is reported back when the scouts return.
+
+**An attack a member asks for** (`travbot/asks.py`, 2026-12-16) is not sent on the spot. The bot answers that
+it will look first, and then: its scouts go unless the alliance has a report younger than `scout_max_age_h`;
+it opens a joint strike marked as asked for, to which the alliance's bots pledge as usual; after the gathering
+time the calculator decides whether the pledged waves win at an acceptable price (the member's own army is
+never counted); if they do, the model, as that ruler, may still say no (it says no when the alliance would
+lose more than the enemy, or when two things speak against it; it cannot say yes to what the calculator
+refused). A yes goes out as a letter with the second the waves land and when the member should land their own
+army, just after the last wave. After the landing the bot writes how it went, from each wave's report. Every
+no is a letter with the real reason. Same limits as before: alliance members only, hostile players or
+Etruscans only, never a small village or a small player, catapults against the Etruscans only. A second bot
+asked about the same village only passes on how the first one's operation is decided. Offline test:
+`devtests/ask_attack_test.py`.
 
 **Wonder and relics** (`wonder`): the humans build the Wonder. When the game's alliance feed marks a member's
 village as holding the Wonder (`ww`) or relics, bot villages ship what they hold above `keep_share` to the

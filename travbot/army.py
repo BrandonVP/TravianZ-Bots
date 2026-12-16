@@ -86,7 +86,7 @@ class Army:
         self.path = state_dir / "army.json"
         self.data = _load(self.path, {})
         for k, v in (("scouted", {}), ("scouting", {}), ("skip", {}), ("schedule", []), ("seen_reports", []),
-                     ("log", []), ("scout_fail", {}), ("ops", [])):
+                     ("log", []), ("scout_fail", {}), ("ops", []), ("waves", [])):
             self.data.setdefault(k, v)
         self.ops = Ops(state_dir.parent)   # joint strikes of the alliance's bots (travbot/ops.py)
         self.upgrades_checked = 0.0
@@ -268,10 +268,22 @@ class Army:
             self.data["seen_reports"].append(rid)
             attacked = any(topic.endswith(" " + n) for n in own_names) and " attacks " in topic
             scouted = " scouts " in topic and any(topic.startswith(n + " ") for n in own_names)
-            if not attacked and not scouted:
+            # this bot's own wave of a joint strike has landed: its report goes into the operation's record
+            landed = [w for w in self.data["waves"] if w["land"] <= time.time()]
+            mine = bool(landed) and " attacks " in topic and any(topic.startswith(n + " ") for n in own_names)
+            if not attacked and not scouted and not mine:
                 continue
             d = self.c.report_detail(rid)
             if not d:
+                continue
+            if mine:
+                w = next((w for w in landed if w["wref"] == d.get("target")), None)
+                if w is not None:
+                    self.data["waves"].remove(w)
+                    if not self.dry_run:
+                        self.ops.note_wave(w["op"], self.c.user, result={
+                            "sent": sum(d["sent"].values()), "dead": sum(d["dead"].values()),
+                            "defenders": d.get("defenders"), "def_dead": d.get("def_dead")})
                 continue
             if attacked and d.get("attacker_uid"):
                 self.hostiles.note_force(d["attacker_uid"], d["sent"])
@@ -518,6 +530,15 @@ class Army:
     def next_departure(self):
         return min((e["depart"] for e in self.data["schedule"]), default=None)
 
+    def _wave(self, e, left, why=None):
+        """Tell the operation whether this bot's wave left (the bot a member asked writes them how it went)."""
+        if e.get("op") is None or self.dry_run:
+            return
+        self.ops.note_wave(e["op"], self.c.user, left=left, **({"why": why} if why else {}))
+        if left:
+            self.data["waves"] = [w for w in self.data["waves"] if time.time() - w["land"] < 6 * 3600]
+            self.data["waves"].append({"op": e["op"], "wref": e.get("wref"), "land": e.get("land") or time.time()})
+
     def run_schedule(self):
         now, actions, keep = time.time(), [], []
         for e in self.data["schedule"]:
@@ -526,6 +547,7 @@ class Army:
                 continue
             if now - e["depart"] > (EXACT_LATE_S if e.get("exact") else 600):
                 self._note(f"missed the departure for {e['what']} (bot was busy)")
+                self._wave(e, False, "the departure was missed")
                 continue
             v = {"id": e["vid"], "name": e["vname"]}
             slots = {int(k): n for k, n in e["slots"].items()}
@@ -533,10 +555,12 @@ class Army:
                 slots = self._at_home(v, slots)
                 if slots is None:
                     self._note(f"{e['what']}: too few of the pledged troops are at home, the wave stays")
+                    self._wave(e, False, "too few of the pledged troops were at home")
                     continue
             sent = self._send(v, e["x"], e["y"], e["c"], slots, e["what"],
                               champion=e.get("champion", False), ctar1=e.get("ctar1"))
             actions += sent
+            self._wave(e, bool(sent), None if sent else "the game refused the attack")
             if sent and e.get("uid") and not self.dry_run:
                 self.hostiles.note_strike(e["uid"], e.get("bot"), e.get("wref"),
                                           {combat.unit_id(self.tribe, s): n for s, n in slots.items()}, now)
@@ -598,7 +622,8 @@ class Army:
                         continue
                     self.schedule({"depart": w["depart"], "vid": w["vid"], "vname": w["vname"], "x": op["x"],
                                    "y": op["y"], "c": 3, "slots": w["slots"], "exact": True, "for": "joint",
-                                   "uid": op["uid"], "wref": op["wref"], "bot": me,
+                                   "uid": op["uid"], "wref": op["wref"], "bot": me, "op": op["id"],
+                                   "land": w["land"], "ctar1": w.get("ctar1"),
                                    "what": f"joint strike on {op['name']}'s village ({op['x']}|{op['y']})"})
                     self._note(f"my wave for the joint strike on {op['name']}'s village leaves "
                                f"{time.strftime('%H:%M:%S', time.localtime(w['depart']))}")
@@ -630,12 +655,20 @@ class Army:
         rams = v["state"]["troops"].get(combat.unit_id(self.tribe, 7), 0)
         if rams:
             slots[7] = min(rams, max(1, sum(force.values()) // 15))
+        ctar1 = None
+        if op.get("etruscan"):   # catapults go against the Etruscans only (never against a player)
+            cats = v["state"]["troops"].get(combat.unit_id(self.tribe, 8), 0)
+            if cats:
+                slots[8] = cats
+                if rules.building_level(v["state"], "Rally Point") >= 10 and op.get("village") != "Ancient Ruins":
+                    ctar1 = 27   # the Treasury: a relic can only be taken once it is gone
         if v["id"] is not None:
             self.c.select_village(v["id"])
         r = self.c.send_army(op["x"], op["y"], 3, slots, probe=True)
         if not r.get("ok") or not r.get("travel"):
             return None
-        return {"vid": v["id"], "vname": v["name"], "force": force, "slots": slots, "travel": r["travel"]}
+        return {"vid": v["id"], "vname": v["name"], "force": force, "slots": slots, "travel": r["travel"],
+                **({"ctar1": ctar1} if ctar1 else {})}
 
     def summary(self):
         joint = self.ops.summary(self.hostiles.alliance) if self.hostiles and self.hostiles.alliance is not None else []

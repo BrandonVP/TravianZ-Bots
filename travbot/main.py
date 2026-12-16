@@ -49,6 +49,7 @@ from .army import Army
 from .roles import Roles, overlay
 from .wonder import Support, wonder_villages, relic_villages
 from .letters import Requests
+from .asks import Asks
 from .champions import ChampionPlan
 
 log = logging.getLogger("travbot")
@@ -156,6 +157,7 @@ class Bot:
         self.champ_extra = {}      # units the army village keeps so the next champion can be made
         self.last_seen = []        # last round's villages with their state (for letters / requests)
         self.last_plan = None
+        self.asks = None           # attacks members asked for by letter (travbot/asks.py; set with the mailer)
         self.bonuses = None        # capital's production bonuses {"left": {kind: s}, "ids": {...}}, re-read each round
         self.npc_last = {}         # village id -> time of its last NPC trade
         self.stances = {}          # wref -> guard.decide() result for the alliance's attacked bot villages
@@ -1247,6 +1249,11 @@ class Bot:
             self.army.joint(seen, self.coords, plan, self.client.user)   # the alliance's joint strikes (ops.py)
         except (requests.RequestException, GameError, ValueError, KeyError, TypeError) as e:
             log.warning("army failed: %s", e)
+        if self.asks is not None:
+            try:  # attacks members asked for: scouts first, then the alliance's armies are counted (asks.py)
+                all_actions += self.asks.step(seen, self.coords, plan)
+            except (requests.RequestException, GameError, ValueError, KeyError, TypeError) as e:
+                log.warning("requested attacks failed: %s", e)
         try:
             all_actions += self.support.step(seen, self.coords, plan, self.humans.ally)
             # a member started a Wonder: a letter of congratulations and support (once per bot and Wonder)
@@ -1366,6 +1373,7 @@ def run_bot(state_dir, args, ready):
         mailer = Mailer(client, account["user"], tribe, state_dir, ollama_url,
                         [m.strip() for m in mail_models.split(",") if m.strip()], all_bots)
         mailer.requests = Requests(bot, ollama_url, [m.strip() for m in mail_models.split(",") if m.strip()])
+        bot.asks = Asks(bot, ollama_url, [m.strip() for m in mail_models.split(",") if m.strip()])
     ready.set()
 
     history = []
@@ -1414,6 +1422,7 @@ def run_bot(state_dir, args, ready):
                       "champions": bot.champions.summary(),
                       "alliance": _alliance_summary(bot.humans.ally),
                       "diplomacy": bot.diplomacy.summary() if bot.diplomacy else None,
+                      "asks": bot.asks.summary() if bot.asks else [],
                       "recent_actions": history, "next_tick_in": int(sleep)}
             if not args.dry_run:
                 write_json(state_dir / "status.json", status)
@@ -1426,7 +1435,16 @@ def run_bot(state_dir, args, ready):
             sleep = ERROR_SLEEP
 
         if mailer and status:
-            mailer.tick()
+            # the model is not asked when a timed wave is due soon: an answer can take minutes, and a wave of
+            # a joint strike has to leave to the second (more so now that a member may be marching with it)
+            due = bot.army.next_departure()
+            busy = due is not None and due - time.time() <= STRATEGIST_CLEAR_S
+            if not busy:
+                mailer.tick()
+            try:  # attacks members asked for: this ruler's yes or no, and the letters it owes (asks.py)
+                bot.asks.after_round(mailer._write, busy)
+            except Exception:  # letters must never stop the bot
+                log.exception("requested attacks: verdict or letters failed")
 
         if advisor and status and not args.dry_run:
             # the model's jobs (travbot/strategist.py): the alliance's main enemy and the daily review. Never
