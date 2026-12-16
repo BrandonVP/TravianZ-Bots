@@ -131,6 +131,26 @@ try:
     check("a player who has not attacked the alliance: no", not done and "has not attacked your alliance" in fact and state(rom) == [], fact)
     fact, done = ask(rom, plan, -3, -3)
     check("a village of 40 people: left alone", not done and "too small" in fact and state(rom) == [], fact)
+
+    # --- scouting on request has the same target rule (it had none) -------------------------------------
+    def scout(x, y):
+        return rom.req._scout(BRANDON, {"type": "scout", "x": x, "y": y, "land_at": "", "resource": "any"}, plan, {})
+    fact, done = scout(5, 5)
+    check("scouts are not sent at a player who has not attacked the alliance",
+          not done and "has not attacked your alliance" in fact and "You sent no scouts." in fact and rom.client.sent == [], fact)
+    fact, done = scout(-3, -3)
+    check("  nor at a village of 40 people", not done and "too small" in fact and rom.client.sent == [], fact)
+    fact, done = scout(1, 1)
+    check("  nor at a small player", not done and "small player" in fact and rom.client.sent == [], fact)
+    fact, done = scout(20, 20)
+    check("  nor at an empty square", not done and "no player village" in fact and rom.client.sent == [], fact)
+    fact, done = scout(-2, -3)
+    check("  a hostile player's village is scouted, and the member will hear what was seen",
+          done and len(rom.client.sent) == 1 and rom.client.sent[0]["xy"] == (-2, -3) and rom.client.sent[0]["spy"] == 1
+          and "Brandon" in rom.army.data["scout_requests"].values(), (fact, rom.client.sent))
+    fact, done = scout(7, 1)
+    check("  an Etruscan village too", done and len(rom.client.sent) == 2 and rom.client.sent[1]["xy"] == (7, 1), fact)
+    plan, (rom, luc) = world()
     fact, done = ask(rom, plan, 1, 1)
     check("a small player (150 people in all): left alone, though he attacked", not done and "small player" in fact and state(rom) == [], fact)
     plan["counter"]["enabled"] = False

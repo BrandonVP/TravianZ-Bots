@@ -4,7 +4,8 @@
           coordinates and landing time written in it. It only reads; it cannot act.
 2. Check: the rules here decide. Only alliance members get help; resources and troops go only to the sender's
           own villages; attacks only on players on the hostile list (they attacked the alliance) or on Etruscan
-          (Natar) villages; daily limits per member; what the bot can spare.
+          (Natar) villages, and scouts only at the same (2026-12-16); daily limits per member; what the bot can
+          spare.
 3. Do:    resources, reinforcements and scouts are sent now, or at the right moment for "land at 20:00"
           (Army.schedule; the bot reads the travel time from the game's confirmation page).
           An attack is not sent on the spot (it was until 2026-12-16: half the nearest army, whatever stood
@@ -230,9 +231,40 @@ class Requests:
             return (f"You had no defenders to spare within {d['reinforce_radius']} squares of their village.", False)
         return (" ".join(sent), True)
 
+    def _target(self, q, plan, did_not):
+        """The village a member wants scouted or attacked, if the bots' fair-play rules allow it: a village of
+        a player on the hostile list (they attacked the alliance lately) or of the Etruscans, never a small
+        village or a small player (travbot/army.py). Returns (tile, owner uid, etruscan, None), or the reply
+        fact that says why not as the fourth. `did_not`: "You did not attack." / "You sent no scouts."
+        Scouting had no such rule until 2026-12-16: a member could have a bot scout anyone, and every party
+        is an attack alarm on that player's phone."""
+        c = plan["counter"]
+        tile = self._map_tile(q["x"], q["y"])
+        if not tile or not tile.get("owner"):
+            return None, None, None, f"There is no player village at ({q['x']}|{q['y']})."
+        active = self.bot.hostiles.active(c["hostile_days"])
+        uid = next((u for u, p in active.items() if p["name"].lower() == tile["owner"].lower()), None)
+        etruscan = tile.get("tribe") == 5
+        if etruscan:
+            return tile, 3, True, None
+        if uid is None:
+            return None, None, None, (f"{tile['owner']} has not attacked your alliance, and you only move against "
+                                      f"those who do (or the Etruscans). {did_not}")
+        if tile.get("pop") is not None and tile["pop"] < c["min_target_pop"]:
+            return None, None, None, f"That village of {tile['owner']} is too small to bother; you leave it alone. {did_not}"
+        pop = sum(v.get("pop") or 0 for v in self.bot.raid.data.get("villages", {}).values()
+                  if v.get("owner") == tile["owner"])
+        if 0 < pop < c["min_player_pop"]:
+            return None, None, None, (f"{tile['owner']} is a small player, and your alliance leaves small players "
+                                      f"alone. {did_not}")
+        return tile, uid, False, None
+
     def _scout(self, member, q, plan, rec):
         if q["x"] is None:
             return ("They asked for scouting but gave no coordinates.", False)
+        tile, _, _, no = self._target(q, plan, "You sent no scouts.")
+        if no:
+            return (no, False)
         scout = combat.SCOUTS.get(self.bot.tribe)
         n = plan["counter"]["scouts_per_run"]
         for dist, v, c in self._nearest(q["x"], q["y"], lambda v: v["state"]["troops"].get(scout, 0) >= n
@@ -251,27 +283,13 @@ class Requests:
         c = plan["counter"]
         if q["x"] is None:
             return ("They asked for an attack but gave no coordinates.", False)
-        tile = self._map_tile(q["x"], q["y"])
-        if not tile or not tile.get("owner"):
-            return (f"There is no player village at ({q['x']}|{q['y']}).", False)
-        active = self.bot.hostiles.active(c["hostile_days"])
-        uid = next((u for u, p in active.items() if p["name"].lower() == tile["owner"].lower()), None)
-        etruscan = tile.get("tribe") == 5
-        if not etruscan and uid is None:
-            return (f"{tile['owner']} has not attacked your alliance, and you only strike those who do (or the "
-                    f"Etruscans). You did not attack.", False)
+        tile, uid, etruscan, no = self._target(q, plan, "You did not attack.")
+        if no:
+            return (no, False)
         asks = getattr(self.bot, "asks", None)
         if not c["enabled"] or not c.get("joint", True) or asks is None:
             return ("Your alliance is not planning attacks at the moment; you did not attack.", False)
-        if not etruscan:   # the fair-play limits of the bots' own strikes (travbot/army.py)
-            if tile.get("pop") is not None and tile["pop"] < c["min_target_pop"]:
-                return (f"That village of {tile['owner']} is too small to send an army at; you leave it alone.", False)
-            pop = sum(v.get("pop") or 0 for v in self.bot.raid.data.get("villages", {}).values()
-                      if v.get("owner") == tile["owner"])
-            if 0 < pop < c["min_player_pop"]:
-                return (f"{tile['owner']} is a small player, and your alliance leaves small players alone. You did "
-                        f"not attack.", False)
-        return asks.add(member["name"], tile, 3 if etruscan else uid, etruscan, _land_time(q["land_at"]))
+        return asks.add(member["name"], tile, uid, etruscan, _land_time(q["land_at"]))
 
     def _map_tile(self, x, y):
         for t in self.bot.client.map_block(x, y):

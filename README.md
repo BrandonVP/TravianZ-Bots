@@ -139,7 +139,8 @@ they attacked from (`repeat_*` in `counter`). The margin, `min_target_pop` and "
 
 **Letters become requests** (`requests`, `travbot/letters.py`): for a letter from an alliance member the model
 lists what is asked (resources, reinforce, scout, attack; coordinates and "land at HH:MM" as written). The rules
-check it (member, their own village, hostile or Etruscan target for attacks, `per_member_per_day`), the bot acts
+check it (member, their own village, hostile or Etruscan target for attacks and for scouting, never a small
+village or a small player, `per_member_per_day`), the bot acts
 now or schedules the send so the troops land on time (travel time from the confirmation page), and the reply is
 written afterwards from what was really done. Requested scouting is reported back when the scouts return.
 
