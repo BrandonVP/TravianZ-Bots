@@ -144,6 +144,20 @@ class Hostiles:
         hits = [t for t in (p.get("hits") or {}).get(self.alliance, []) if now - t <= REPEAT_WINDOW_DAYS * 86400]
         return max(0, min(MAX_LEVEL, len(hits) - 1))
 
+    def recent(self, since, now=None):
+        """Who attacked THIS bot's alliance since `since`: [(name, attacks)], most attacks first (for the news
+        letter, travbot/care.py). Never a bot, never a member."""
+        now = now or time.time()
+        if self.alliance is None:
+            return []
+        data = _load(self.path)
+        out = []
+        for p in data["players"].values():
+            n = sum(1 for t in (p.get("hits") or {}).get(self.alliance, []) if since <= t <= now)
+            if n and p.get("name") not in self.bots and p.get("name") not in self.members:
+                out.append((p["name"], n))
+        return sorted(out, key=lambda t: (-t[1], t[0]))
+
     def strikes_since(self, since, uid=None, bot=None):
         data = _load(self.path)
         return [s for s in data["strikes"] if s["time"] >= since and (uid is None or s["uid"] == uid)

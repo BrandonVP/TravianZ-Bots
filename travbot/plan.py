@@ -201,8 +201,7 @@ DEFAULT_PLAN = {
         "allies": True,
         # gifts to young villages of human alliance members (humans.py): nearest bot only, once a day per member
         "humans": True,
-        "human_gift_hours": 1.0,      # at most this many hours of the donor village's production
-        "human_young_pop": 500,       # a member's village below this population counts as young
+        "human_gift_max": 4000,       # one gift a day to a member in the focus (humans.focus), in all, at most
         "human_min_gift": 300,
         # starter supplies (humans.starter_gifts, Brandon 2026-12-15): a new player who is playing and still under
         # beginner's protection gets this much once a day from the nearest bot of the alliance (its own human
@@ -402,8 +401,8 @@ def validate(raw):
                 plan["share"][key] = share[key]
         for key, lo, hi, cast in (("young_ratio", 0, 1, float), ("donor_keep_share", 0, 0.95, float),
                                   ("fill_to", 0.1, 1, float), ("min_shipment", 0, 100000, int),
-                                  ("ally_keep_share", 0, 0.95, float), ("human_gift_hours", 0, 4, float),
-                                  ("human_young_pop", 0, 5000, int), ("human_min_gift", 0, 100000, int),
+                                  ("ally_keep_share", 0, 0.95, float), ("human_gift_max", 0, 20000, int),
+                                  ("human_min_gift", 0, 100000, int),
                                   ("starter_each", 0, 2000, int), ("starter_crop", 0, 2000, int),
                                   ("starter_every_h", 6, 168, float)):
             v = _num(share, key, lo, hi, cast)

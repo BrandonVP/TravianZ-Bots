@@ -3,10 +3,18 @@
 The game's feed ajax.php?f=tzbot&a=ally lists the alliance: members (bot or not), their villages and the attacks
 coming in on them. From it:
 
-gifts      a young village of an active human member gets resources from the NEAREST bot village (only that bot
-           gives), at most once per member per day across all bots (shared ledger next to the state folders),
-           at most `human_gift_hours` of the donor village's production, never below the donor's reserve.
-           A short template note goes with a gift, at most every few days.
+focus      (Brandon 2026-12-16: "focusing on the lowest active player or a few players if we had more") the
+           alliance's bots look after its SMALLEST active human members: one for every three who are playing, at
+           most three, and only while a member is smaller than the alliance's bots are on average. The supplies
+           below and the letters in travbot/care.py go to them.
+gifts      a member in the focus gets resources once a day, across all bots (shared ledger next to the state
+           folders): up to `human_gift_max` in all, most of what the village is LOWEST on (the game's feed gives
+           a human member's stores; until 2026-12-16 the gift was an hour of whatever the donor produced, and a
+           member short of clay got iron twice), never filling a resource past GIFT_FILL of the village's
+           storage, never below the donor's reserve. The nearest bot gives, from the village that holds most
+           of what is wanted; a bot that cannot give at least half of it gives nothing, and the next nearest
+           takes over an hour later. A short template note goes with the first gift
+           and then at most once a week (the letters in care.py say the rest).
 starter    (2026-12-15) a new player still under beginner's protection gets a small fixed shipment once a day:
            members of the alliance, and players in no alliance who started in the alliance's half of the map.
            Only players who are playing (a page in the last day, and more than the sign-up visit). The nearest
@@ -32,7 +40,12 @@ log = logging.getLogger(__name__)
 
 ACTIVE_S = 3 * 24 * 3600        # members inactive longer get no gifts (abandoned villages feed raiders)
 GIFT_EVERY_S = 24 * 3600        # one gift per member per day, whichever bot gives it
-NOTE_EVERY_S = 3 * 24 * 3600    # a gift note at most every 3 days per member
+NOTE_EVERY_S = 7 * 24 * 3600    # a gift note at most once a week per member (the same few lines every 3 days read like a machine)
+FOCUS_MAX = 3                   # members looked after at a time, at most ...
+FOCUS_PER = 3                   # ... one for every this many active human members (rounded up)
+GIFT_FILL = 0.8                 # a gift never fills a resource past this share of the receiving village's storage
+GIFT_SPLIT = {"wood": 2, "clay": 2, "iron": 2, "crop": 1}   # when the game does not say what the village holds
+GIFT_KEEP_S = 14 * 24 * 3600    # how long the ledger remembers single gifts (for the news letter)
 SMALL_FORCE = 100               # reinforcement letters say "not many" below this many troops
 STARTER_ACTIVE_S = 24 * 3600    # starter supplies only for players seen in the last day ...
 NEVER_PLAYED_S = 600            # ... who did more than sign up (same rule as the invitations, diplomacy.py)
@@ -60,6 +73,7 @@ class HumanAllies:
     def __init__(self, state_dir):
         self.ledger_path = state_dir.parent / "human_gifts.json"
         self.ally = None
+        self._looked_after = None   # names last logged (so the log says when the focus changes)
 
     def refresh(self, client):
         """Read the alliance feed once per round (None when not in an alliance or the game has no feed)."""
@@ -109,60 +123,109 @@ class HumanAllies:
 
     # --- gifts ------------------------------------------------------------------
 
+    def focus(self, me, now=None):
+        """The members this alliance's bots look after: its smallest active human members (see the module text).
+        Smallest first."""
+        if not self.ally:
+            return []
+        now = now or time.time()
+
+        def size(m):
+            return sum(v["pop"] for v in m["villages"])
+        active = [m for m in self.humans(me) if m["villages"] and now - m.get("last_active", 0) <= ACTIVE_S]
+        bots = [size(m) for m in self.ally["members"] if m["bot"] and m["villages"]]
+        if not active or not bots:
+            return []
+        n = max(1, min(FOCUS_MAX, math.ceil(len(active) / FOCUS_PER)))
+        small = sorted(active, key=lambda m: (size(m), m["uid"]))[:n]
+        return [m for m in small if size(m) < sum(bots) / len(bots)]
+
+    def bot_order(self, x, y):
+        """The alliance's bots, nearest to (x|y) first: [(name, distance of its nearest village)]."""
+        away = {}
+        for bv, owner in self._bot_villages():
+            d = math.hypot(bv["x"] - x, bv["y"] - y)
+            away[owner] = min(away.get(owner, d), d)
+        return sorted(away.items(), key=lambda kv: (kv[1], kv[0]))
+
     def gifts(self, client, villages, plan, me, coords, dry_run):
-        """Resources for young villages of active human members. `villages`: this bot's villages (with state).
-        Returns actions."""
+        """Resources for the members in the focus, most of what their village is lowest on. `villages`: this
+        bot's villages (with state). Returns actions."""
         sp = plan["share"]
-        if not self.ally or not sp.get("humans", True):
+        if not self.ally or not sp.get("humans", True) or sp.get("human_gift_max", 0) <= 0:
             return []
         now = time.time()
-        bot_villages = self._bot_villages()
-        mine = {tuple(coords[v["id"]]): v for v in villages if coords.get(v["id"])}
+        donors = [v for v in villages if rules.find_slot(v["state"], "Marketplace")
+                  and not v["state"]["incoming"]["attacks"]]
+        if not donors:
+            return []
+        attacked = {a["to"] for a in self.ally["incoming"]}
         actions = []
-        for m in self.humans(me):
-            if now - m["last_active"] > ACTIVE_S:
-                continue
+        focus = self.focus(me, now)
+        if [m["name"] for m in focus] != self._looked_after:
+            self._looked_after = [m["name"] for m in focus]
+            log.info("looking after: %s", join_list(self._looked_after) or "nobody (no small active human member)")
+        for m in focus:
             if m.get("protect", 0) > now and sp.get("starter", True):
                 continue   # under beginner's protection: the starter supplies below, not this
-            attacked = {a["to"] for a in self.ally["incoming"]}
-            young = [v for v in m["villages"] if v["pop"] < sp.get("human_young_pop", 500) and v["wref"] not in attacked]
-            if not young:
-                continue
-            target = min(young, key=lambda v: v["pop"])
-            near = min(bot_villages, key=lambda bv: math.hypot(bv[0]["x"] - target["x"], bv[0]["y"] - target["y"]), default=None)
-            if not near or near[1] != me:
-                continue  # the nearest bot village belongs to another bot: that bot gives
-            donor = mine.get((near[0]["x"], near[0]["y"]))
-            if not donor or donor["state"]["incoming"]["attacks"]:
-                continue
-            slot = rules.find_slot(donor["state"], "Marketplace")
-            if not slot:
+            calm = [v for v in m["villages"] if v["wref"] not in attacked]
+            if not calm:
+                continue   # resources sent into an attack feed the attacker
+            target = min(calm, key=lambda v: v["pop"])
+            order = [name for name, _ in self.bot_order(target["x"], target["y"])]
+            if me not in order:
                 continue
             with _LOCK:
                 ledger = _load(self.ledger_path, {})
                 rec = ledger.get(str(m["uid"]), {})
-                if now - rec.get("gift", 0) < GIFT_EVERY_S:
+                if "gift_seen" not in rec and not dry_run:
+                    rec["gift_seen"] = now
+                    ledger[str(m["uid"])] = rec
+                    _save(self.ledger_path, ledger)
+                # the nearest bot gives when the gift is due, each bot further away an hour later (the nearer
+                # ones had their chance: no merchants, under attack, nothing to spare)
+                due = max(rec.get("gift_seen", now), rec.get("gift", 0) + GIFT_EVERY_S,
+                          rec.get("gift_refused", 0) + STARTER_RETRY_S)
+                if now < due + order.index(me) * STARTER_NEXT_BOT_S:
                     continue
-                if donor["id"] is not None:
-                    client.select_village(donor["id"])
-                market = client.market(slot)
-                if not market or market["merchants"] <= 0:
-                    continue
-                state = client.village()
-                ship = self._gift(state, sp, market["merchants"] * market["carry"], (donor.get("reserved") or {}).get("cost"))
+                # the village that can give most of what is wanted first (of two that can, the richer); one
+                # that cannot give it is not asked at all
+                able = [(v, self._gift(v["state"], sp, sp["human_gift_max"], target)) for v in donors]
+                ship = donor = slot = None
+                for v, _ in sorted((a for a in able if a[1]), key=lambda a: (
+                        -sum(a[1].values()), -sum(a[0]["state"]["resources"][k]["amount"] for k in RES))):
+                    slot = rules.find_slot(v["state"], "Marketplace")
+                    if v["id"] is not None:
+                        client.select_village(v["id"])
+                    market = client.market(slot)
+                    if not market or market["merchants"] <= 0:
+                        continue
+                    ship = self._gift(client.village(), sp, market["merchants"] * market["carry"], target)
+                    if ship:
+                        donor = v
+                        break
                 if not ship:
                     continue
-                what = join_list([f"{n} {k}" for k, n in ship.items() if n])
+                what = join_list([f"{n:,} {k}" for k, n in ship.items() if n])
                 log.info("[%s] %sgift %s to %s's %s (%s|%s)", donor["name"], "[dry-run] " if dry_run else "",
                          what, m["name"], target["name"], target["x"], target["y"])
                 if not dry_run:
                     if not client.send_resources(slot, target["x"], target["y"], ship):
                         log.info("[%s] the game refused the gift to %s", donor["name"], m["name"])
+                        rec["gift_refused"] = now
+                        ledger[str(m["uid"])] = rec
+                        _save(self.ledger_path, ledger)
                         continue
                     rec["gift"] = now
+                    rec.pop("gift_refused", None)
+                    rec["gifts"] = [g for g in rec.get("gifts", []) if now - g[0] < GIFT_KEEP_S] \
+                        + [[now, sum(ship.values())]]
                     if now - rec.get("note", 0) >= NOTE_EVERY_S:
-                        subject, text = template_letter("gift", {"me": me, "to": m["name"], "village": target["name"],
-                                                                 "what": what})
+                        most = max(ship, key=ship.get)
+                        subject, text = template_letter("gift", {
+                            "me": me, "to": m["name"], "village": target["name"], "what": what,
+                            "again": bool(rec.get("note")),
+                            "most": most if ship[most] > 0.5 * sum(ship.values()) else None})
                         client.send_message(m["name"], subject, text)
                         rec["note"] = now
                     ledger[str(m["uid"])] = rec
@@ -172,25 +235,45 @@ class HumanAllies:
         return actions
 
     @staticmethod
-    def _gift(state, sp, space, reserved_cost=None):
-        """At most `human_gift_hours` of each resource's production, never below the donor's reserve, fitting the
-        merchants. None if not worth sending."""
-        hours = sp.get("human_gift_hours", 1.0)
+    def _gift(state, sp, space, target=None):
+        """What one shipment holds: up to `human_gift_max` in all and what the free merchants carry, never
+        below the donor's reserve. When the game says what the receiving village holds (`target` with "res",
+        "store", "granary"), the gift goes to what stands LOWEST there: the levels are raised together from the
+        bottom, like water poured into the lowest of four glasses, and no resource is filled past GIFT_FILL of
+        its storage. Otherwise two parts each of wood, clay and iron to one of crop.
+        A donor that cannot give at least half of that gives nothing - it does not send iron in place of the
+        clay that is wanted; another village or the next bot may have it. What the donor is saving for a
+        building is not held back (see _starter). None if not worth sending."""
+        budget = min(int(sp.get("human_gift_max", 0)), int(space))
+        if budget <= 0:
+            return None
         keep_share = max(sp["donor_keep_share"], sp.get("ally_keep_share", 0))
-        want = {}
-        for k in ("wood", "clay", "iron", "crop"):
-            r = state["resources"][k]
-            keep = max(int(keep_share * r["cap"]), (reserved_cost or {}).get(k, 0))
-            want[k] = max(0, min(int(max(r["prod"], 0) * hours), r["amount"] - keep))
-        total = sum(want.values())
-        if total <= 0 or space <= 0:
+        have = {k: max(0, int(state["resources"][k]["amount"] - keep_share * state["resources"][k]["cap"]))
+                for k in RES}
+        res = (target or {}).get("res")
+        if res and target.get("store") and target.get("granary"):
+            cap = {k: target["granary"] if k == "crop" else target["store"] for k in RES}
+
+            def at(level):   # what goes when every resource is raised to this share of its storage
+                return {k: max(0, int(level * cap[k]) - int(res.get(k, 0))) for k in RES}
+            lo, hi = 0.0, GIFT_FILL
+            if sum(at(hi).values()) > budget:
+                for _ in range(40):
+                    mid = (lo + hi) / 2
+                    if sum(at(mid).values()) > budget:
+                        hi = mid
+                    else:
+                        lo = mid
+                wanted = at(lo)
+            else:
+                wanted = at(hi)
+        else:
+            parts = sum(GIFT_SPLIT.values())
+            wanted = {k: budget * GIFT_SPLIT[k] // parts for k in RES}
+        ship = {k: min(have[k], wanted[k]) for k in RES}
+        if sum(ship.values()) < max(sp.get("human_min_gift", 300), sum(wanted.values()) / 2):
             return None
-        if total > space:
-            f = space / total
-            want = {k: int(v * f) for k, v in want.items()}
-        if sum(want.values()) < sp.get("human_min_gift", 300):
-            return None
-        return want
+        return ship
 
     # --- starter supplies for new players (2026-12-15) ----------------------------
 
@@ -251,11 +334,7 @@ class HumanAllies:
             t = p["village"]
             # the bots of the alliance, nearest first: this one gives at once when it is the nearest, an hour
             # later for every bot that is nearer (they had their chance: no merchants, under attack ...)
-            away = {}
-            for bv, owner in self._bot_villages():
-                d = math.hypot(bv["x"] - t["x"], bv["y"] - t["y"])
-                away[owner] = min(away.get(owner, d), d)
-            order = sorted(away, key=lambda n: (away[n], n))
+            order = [name for name, _ in self.bot_order(t["x"], t["y"])]
             if me not in order:
                 continue
             with _LOCK:

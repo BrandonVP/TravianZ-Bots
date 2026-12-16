@@ -50,6 +50,7 @@ from .roles import Roles, overlay
 from .wonder import Support, wonder_villages, relic_villages
 from .letters import Requests
 from .asks import Asks
+from .care import Care
 from .champions import ChampionPlan
 
 log = logging.getLogger("travbot")
@@ -158,6 +159,7 @@ class Bot:
         self.last_seen = []        # last round's villages with their state (for letters / requests)
         self.last_plan = None
         self.asks = None           # attacks members asked for by letter (travbot/asks.py; set with the mailer)
+        self.care = None           # letters to the members the bots look after (travbot/care.py; set in run_bot)
         self.bonuses = None        # capital's production bonuses {"left": {kind: s}, "ids": {...}}, re-read each round
         self.npc_last = {}         # village id -> time of its last NPC trade
         self.stances = {}          # wref -> guard.decide() result for the alliance's attacked bot villages
@@ -1374,6 +1376,9 @@ def run_bot(state_dir, args, ready):
                         [m.strip() for m in mail_models.split(",") if m.strip()], all_bots)
         mailer.requests = Requests(bot, ollama_url, [m.strip() for m in mail_models.split(",") if m.strip()])
         bot.asks = Asks(bot, ollama_url, [m.strip() for m in mail_models.split(",") if m.strip()])
+        bot.care = Care(bot, ollama_url, [m.strip() for m in mail_models.split(",") if m.strip()])
+    elif not args.dry_run:
+        bot.care = Care(bot)   # no model: the check-in is a template anyway, the news goes in plain words
     ready.set()
 
     history = []
@@ -1445,6 +1450,13 @@ def run_bot(state_dir, args, ready):
                 bot.asks.after_round(mailer._write, busy)
             except Exception:  # letters must never stop the bot
                 log.exception("requested attacks: verdict or letters failed")
+
+        if bot.care and status:
+            try:  # the check-in and the weekly news for the members the bots look after (care.py)
+                due = bot.army.next_departure()
+                bot.care.after_round(due is not None and due - time.time() <= STRATEGIST_CLEAR_S)
+            except Exception:  # letters must never stop the bot
+                log.exception("letters to the members we look after failed")
 
         if advisor and status and not args.dry_run:
             # the model's jobs (travbot/strategist.py): the alliance's main enemy and the daily review. Never

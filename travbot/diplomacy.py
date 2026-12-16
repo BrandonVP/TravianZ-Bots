@@ -277,9 +277,39 @@ def template_letter(kind, ctx):
                 f"we will send what troops we can. Write to any of us whenever you need something - "
                 f"we are not always at our desks, but we answer.\n\n{ctx['me']}")
     if kind == "gift":
+        # the first gift and then at most one note a week (humans.gifts); "most": what the shipment is mostly made of
+        most = f" Mostly {ctx['most']} this time." if ctx.get("most") else ""
+        if ctx.get("again"):
+            return (f"More supplies for {ctx['village']}",
+                    f"Greetings {ctx['to']},\n\nMy merchants are on the road to {ctx['village']} again, with "
+                    f"{ctx['what']}.{most} If something else is short, write and say what - I would rather send "
+                    f"what you need than guess.\n\n{ctx['me']}")
         return (f"Supplies for {ctx['village']}",
-                f"Greetings {ctx['to']},\n\nOur merchants are on the road to {ctx['village']} with {ctx['what']}. "
-                f"A young village needs a hand - use it well, and grow strong.\n\n{ctx['me']}")
+                f"Greetings {ctx['to']},\n\nOur merchants are on the road to {ctx['village']} with {ctx['what']}.{most} "
+                f"A growing village needs a hand - use it well, and grow strong.\n\n{ctx['me']}")
+    if kind == "checkin":
+        # once, to a member the bots look after (travbot/care.py): how they are doing and exactly what they can
+        # ask for - each line is something letters.py / asks.py really do
+        where = f"{ctx['village']} ({ctx['x']}|{ctx['y']})"
+        near = (f"My nearest village is about {ctx['squares']} squares from you, so I see how it grows: "
+                if ctx.get("squares") else "I have watched it grow: ")
+        text = (f"Greetings {ctx['to']},\n\n" + ("I should have written sooner. " if ctx.get("late") else "")
+                + f"{near}{where} stands at {ctx['pop']:,} "
+                f"people now, and you have built it steadily. How are you getting on? Is anything holding you back?\n\n")
+        if ctx.get("requests", True):
+            text += ("You are one of us, so use us. Write to me in plain words and you will get a straight answer:\n\n"
+                     "Resources - say what you are short of, and once a day I will load the merchants for you.\n"
+                     "Defenders - if an attack is coming, send me the coordinates of your village and the time it "
+                     "lands, and I will send what troops I can spare.\n"
+                     "Scouts - name a village of someone who has attacked our alliance, or an Etruscan village, with "
+                     "its coordinates, and I will have a look and tell you what stands there.\n"
+                     "An attack together - name such a village and the hour you want to strike. I look at it first "
+                     "and tell you honestly yes or no; if it is yes, you get the second my troops land, so that "
+                     "yours can land with them.\n\n")
+        text += (("Either way my merchants will keep coming your way while your village grows, and "
+                  if ctx.get("gifts", True) else "Either way ")
+                 + f"I will send word now and then of what the alliance is doing.\n\n{ctx['me']}")
+        return (f"How are things at {ctx['village']}?"[:50], text)
     if kind == "starter":
         # the first of the daily shipments to a new player under beginner's protection (humans.starter_gifts)
         return (f"Supplies for {ctx['village']}",

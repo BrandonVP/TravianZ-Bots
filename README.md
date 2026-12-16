@@ -31,6 +31,8 @@ Status page: **http://192.168.68.205:8090/** (refreshes every minute; also `/sta
 | `travbot/combat.py`, `unitstats.py` | rough battle estimates from the game's unit stats |
 | `travbot/letters.py` | members' letters become requests: resources, defenders, scouts, attacks |
 | `travbot/asks.py` | an attack a member asked for: scouts first, the alliance's armies counted, a yes or no by letter |
+| `travbot/humans.py` | the alliance's human members: who is looked after, daily supplies, starter supplies, defence |
+| `travbot/care.py` | letters to the members the bots look after: one check-in, then news once a week |
 | `travbot/wonder.py` | resources and troops for members' Wonder and relic villages |
 | `state*/bot-account.json` | bot login (keep private - all `state*` folders are git-ignored) |
 | `state*/diplomacy.json` | alliance role (founder or member) |
@@ -156,6 +158,28 @@ no is a letter with the real reason. Same limits as before: alliance members onl
 Etruscans only, never a small village or a small player, catapults against the Etruscans only. A second bot
 asked about the same village only passes on how the first one's operation is decided. Offline test:
 `devtests/ask_attack_test.py`.
+
+**Looking after the smallest members** (`travbot/humans.py`, `travbot/care.py`, 2026-12-16). The bots of an
+alliance look after its smallest active human members: one for every three who are playing, at most three, and
+only members smaller than the alliance's bots are on average (`HumanAllies.focus`). A member not seen for three
+days drops out.
+- Supplies, once a day across all bots: up to `share.human_gift_max` (4,000) in all, put where the member's
+  village stands lowest (the game's alliance feed gives a human member's stores: `res`, `store`, `granary`),
+  never past 80% of its storage, never below the donor's reserve. The nearest bot gives, from the village that
+  holds most of what is wanted; a bot that cannot give half of it gives nothing and the next nearest takes over
+  an hour later. With an older game that does not give the stores: two parts each of wood, clay and iron to one
+  of crop. A member under beginner's protection gets the starter supplies instead. A note goes with the first
+  gift and then at most once a week.
+- A check-in letter, once, a day after joining at the earliest: how the village is doing and exactly what a
+  member can ask for by letter (resources, defenders, scouts, an attack together). A template, so it promises
+  nothing the bots do not do.
+- A news letter three days later and then weekly, from facts gathered by the bot: the member's growth since
+  the last letter, the alliance's size, who attacked it in the last seven days and how often the bots struck
+  back, the supplies sent to the member, the day of the world and when relics and Wonder villages appear. The
+  model words it; its letter is dropped for the plain one when it holds a number that is not in the facts.
+The nearest bot writes; a bot further away takes over a day later for every bot that is nearer. Letters only
+in the bots' waking hours and never while a timed wave is due. Ledger: `human_gifts.json`. Offline test:
+`devtests/care_test.py`.
 
 **Wonder and relics** (`wonder`): the humans build the Wonder. When the game's alliance feed marks a member's
 village as holding the Wonder (`ww`) or relics, bot villages ship what they hold above `keep_share` to the
