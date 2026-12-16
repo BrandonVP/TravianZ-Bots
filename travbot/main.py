@@ -565,7 +565,8 @@ class Bot:
                          "army village" if self.role_of.get(r["id"]) == "army" else "young village")
                 ok = True if self.dry_run else self.client.send_resources(slot, r["x"], r["y"], ship)
                 if not ok:
-                    log.info("[%s] the game refused the shipment to %s", d["name"], r["name"])
+                    log.info("[%s] the game refused the shipment to %s: %s", d["name"], r["name"],
+                             getattr(self.client, "send_error", None) or "no reason given")
                     continue
                 actions.append({"action": "send", "name": f"resources to {r['name']}", "slot": slot,
                                 "reason": ", ".join(f"{k} {n}" for k, n in ship.items() if n),

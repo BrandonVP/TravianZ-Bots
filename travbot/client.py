@@ -202,8 +202,12 @@ class GameClient:
         data = {"ft": "check", "id": slot, "send3": 1, "x": x, "y": y, "dname": "", "s1": "ok"}
         for i, k in enumerate(("wood", "clay", "iron", "crop"), start=1):
             data[f"r{i}"] = int(amounts.get(k, 0))
-        confirm = parse.parse_send_confirm(self.post("build.php", data))
+        html = self.post("build.php", data)
+        confirm = parse.parse_send_confirm(html)
+        self.send_error = None
         if confirm is None:
+            # what the game says (too few merchants, its push limit ...): the logs give the reason (2026-12-16)
+            self.send_error = parse.parse_form_error(html) or "no reason given"
             return False
         self.post("build.php", confirm)
         return True

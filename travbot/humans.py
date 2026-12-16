@@ -192,6 +192,7 @@ class HumanAllies:
                 # that cannot give it is not asked at all
                 able = [(v, self._gift(v["state"], sp, sp["human_gift_max"], target)) for v in donors]
                 ship = donor = slot = None
+                why = [] if any(a[1] for a in able) else ["no village can spare half of what is wanted"]
                 for v, _ in sorted((a for a in able if a[1]), key=lambda a: (
                         -sum(a[1].values()), -sum(a[0]["state"]["resources"][k]["amount"] for k in RES))):
                     slot = rules.find_slot(v["state"], "Marketplace")
@@ -199,19 +200,23 @@ class HumanAllies:
                         client.select_village(v["id"])
                     market = client.market(slot)
                     if not market or market["merchants"] <= 0:
+                        why.append(f"{v['name']}: no merchants free")
                         continue
                     ship = self._gift(client.village(), sp, market["merchants"] * market["carry"], target)
                     if ship:
                         donor = v
                         break
+                    why.append(f"{v['name']}: too few merchants free or too little in stock")
                 if not ship:
+                    log.info("no supplies for %s this round (%s)", m["name"], "; ".join(why))
                     continue
                 what = join_list([f"{n:,} {k}" for k, n in ship.items() if n])
                 log.info("[%s] %sgift %s to %s's %s (%s|%s)", donor["name"], "[dry-run] " if dry_run else "",
                          what, m["name"], target["name"], target["x"], target["y"])
                 if not dry_run:
                     if not client.send_resources(slot, target["x"], target["y"], ship):
-                        log.info("[%s] the game refused the gift to %s", donor["name"], m["name"])
+                        log.info("[%s] the game refused the gift to %s: %s", donor["name"], m["name"],
+                                 getattr(client, "send_error", None) or "no reason given")
                         rec["gift_refused"] = now
                         ledger[str(m["uid"])] = rec
                         _save(self.ledger_path, ledger)
@@ -372,7 +377,8 @@ class HumanAllies:
                          "" if p["member"] else " - in no alliance yet")
                 if not dry_run:
                     if not client.send_resources(slot, t["x"], t["y"], ship):
-                        log.info("[%s] the game refused the starter supplies for %s", donor["name"], p["name"])
+                        log.info("[%s] the game refused the starter supplies for %s: %s", donor["name"], p["name"],
+                                 getattr(client, "send_error", None) or "no reason given")
                         rec["starter_refused"] = now
                         ledger[str(p["uid"])] = rec
                         _save(self.ledger_path, ledger)
