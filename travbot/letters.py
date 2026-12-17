@@ -266,7 +266,15 @@ class Requests:
         if no:
             return (no, False)
         scout = combat.SCOUTS.get(self.bot.tribe)
-        n = plan["counter"]["scouts_per_run"]
+        # one party big enough for what the village showed (travbot/army.py scout_need, 2026-12-17); without
+        # a village that holds that many, the best this bot has, if at least scout_min
+        from .client import tile_id
+        key, army = str(tile_id(q["x"], q["y"])), self.bot.army
+        shared = self.bot.hostiles.scouting()
+        need, _ = army.scout_need(key, shared, plan["counter"], army._scout_state(key, shared)[1])
+        have = max((v["state"]["troops"].get(scout, 0) for v in self.bot.last_seen
+                    if rules.find_slot(v["state"], "Rally Point")), default=0) if scout else 0
+        n = need if have >= need else have if have >= plan["counter"]["scout_min"] else need
         for dist, v, c in self._nearest(q["x"], q["y"], lambda v: v["state"]["troops"].get(scout, 0) >= n
                                         and rules.find_slot(v["state"], "Rally Point")):
             what = f"{n} scouts from {v['name']} to ({q['x']}|{q['y']})"

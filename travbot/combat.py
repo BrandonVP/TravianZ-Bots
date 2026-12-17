@@ -9,6 +9,43 @@ SIEGE = (7, 8)          # tribe slots: ram, catapult
 WALL_FACTOR = 1.025     # defence bonus per wall level (classic values are 1.020-1.030)
 BASE_DEFENCE = 10       # an empty village still defends a little
 
+# --- scouting (2026-12-17) --------------------------------------------------------------------------------
+# The game's scouting fight (GameEngine/Battle.php): every attacking scout scores 35, every defending scout 20
+# (more with Smithy / Armoury upgrades), the defence is multiplied by the wall; only scouts defend. When the
+# defence is the bigger, every attacking scout dies; otherwise (defence / attack) ** 1.5 of them die, and
+# defending scouts never die. So a big party loses FEWER scouts than a small one, not just a smaller share:
+# against 116 scouts behind a level 16 wall, 200 lose 74 and 500 lose 47; 40 lose all 40. Until 17 Dec the
+# bots sent 3, 9 or 27 and lost 611 scouts in four days, 558 of them at one village.
+SCOUT_UNITS = frozenset([4, 14, 23, 44, 52, 64, 74, 82])   # every tribe's scout (Battle.php's list)
+SCOUT_ATTACK = 35         # per attacking scout, no upgrades counted (the bots do not upgrade theirs)
+SCOUT_DEFENCE = 20        # per defending scout ...
+SCOUT_DEF_UPGRADE = 1.35  # ... with the Armoury upgrades a careful player has (Avenger's level 9: 1.34)
+SCOUT_WALL_GUESS = 1.81   # the wall is not in the report: assume a level 20 City Wall (1.03 ** 20)
+
+
+def scout_defence(def_troops):
+    """The scouting defence a village showed (its report's troops, {uid: n}), on the careful side."""
+    s = sum(n for u, n in (def_troops or {}).items() if int(u) in SCOUT_UNITS and n > 0)
+    return s * SCOUT_DEFENCE * SCOUT_DEF_UPGRADE * SCOUT_WALL_GUESS + BASE_DEFENCE if s else 0
+
+
+def scout_party(defence, max_loss):
+    """Scouts to send against a scouting `defence` so that at most `max_loss` of them die."""
+    if defence <= 0:
+        return 0
+    return int(-(-defence / (max_loss ** (2 / 3)) // SCOUT_ATTACK))   # loss = (d / a) ** 1.5 <= max_loss
+
+
+def scout_losses(n, defence, per_scout=SCOUT_ATTACK):
+    """Scouts that die when `n` scouts meet a scouting `defence` (the game's rule; defending scouts never die).
+    A village with no scouts of its own does not even notice them."""
+    a = n * per_scout
+    if n <= 0 or defence <= 0:
+        return 0
+    if defence >= a:
+        return n
+    return int(round(n * (defence / a) ** 1.5))
+
 
 def unit_id(tribe, slot):
     return (tribe - 1) * 10 + slot
@@ -97,7 +134,10 @@ def expected_defenders(scouted, force):
     """The troops a strike on a player's village must expect: what the scouts saw there, and the army that
     player last sent at us, whichever is more per kind (2026-12-13). Scouts that arrive while the army is out
     raiding see an empty village; the strike then lands after the army is home. Three bots lost 1,550 attack
-    troops that way in one evening. Siege, chiefs and settlers of the army are left out."""
+    troops that way in one evening. Siege, chiefs and settlers of the army are left out.
+    Callers pass `force` only for a village the player attacked FROM (army_force()): until 17 Dec it was added
+    to every village of theirs, so Phoenixmod's one army made all five of his villages 'too strong', three of
+    them empty, and the bots scouted them every day and never struck."""
     out = {int(u): n for u, n in (scouted or {}).items() if n > 0}
     for u, n in (force or {}).items():
         u = int(u)
@@ -106,6 +146,15 @@ def expected_defenders(scouted, force):
         if n > out.get(u, 0):
             out[u] = n
     return out
+
+
+def army_force(player, wref):
+    """The army a hostile player last sent at us (hostiles.json "force"), if it stands in village `wref`: one the
+    player attacked from (their record's "villages"), where it goes home to. None for their other villages."""
+    if not player or not player.get("force"):
+        return None
+    home = player["from"] if "from" in player else player.get("villages")
+    return player["force"] if str(wref) in (home or {}) else None
 
 
 def battle(att, dfn, wall=0):

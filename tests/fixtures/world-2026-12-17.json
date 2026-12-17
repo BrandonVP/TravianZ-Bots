@@ -1,0 +1,1264 @@
+{
+ "about": "Test world made by tests/tools/make_fixture.py from the game's database dump: the bots and the players on their hostile list. Times are the game's (unix seconds).",
+ "hostiles": {
+  "19": {
+   "alliances": {
+    "1": 1797261252.85145
+   },
+   "attacks": 1,
+   "first": 1797261252.85145,
+   "force": {
+    "6": 1200
+   },
+   "force_at": 1797262383.363344,
+   "hits": {
+    "1": [
+     1797261252.85145
+    ]
+   },
+   "last": 1797261252.85145,
+   "last_kind": "raid",
+   "name": "Avenger",
+   "victims": {
+    "AIRoman": 1
+   },
+   "villages": {
+    "81205": [
+     2,
+     -2
+    ]
+   }
+  },
+  "30": {
+   "alliances": {
+    "1": 1797354531.8281195
+   },
+   "attacks": 4,
+   "first": 1797214587.020837,
+   "force": {
+    "271": 1188,
+    "73": 770,
+    "75": 602,
+    "76": 292,
+    "77": 98
+   },
+   "force_at": 1797357088.9255128,
+   "hits": {
+    "1": [
+     1797214587.020837,
+     1797218990.6649644,
+     1797311603.461036,
+     1797354531.8281195
+    ]
+   },
+   "last": 1797354531.8281195,
+   "last_kind": "attack",
+   "name": "Phoenixmod",
+   "victims": {
+    "AIBot": 3,
+    "AIRoman": 1
+   },
+   "villages": {
+    "81602": [
+     -2,
+     -3
+    ]
+   }
+  }
+ },
+ "objectives": {
+  "alliances": {
+   "NORTH": {
+    "bots": [
+     "AIRoman",
+     "AILucius",
+     "AITeuton",
+     "AIBot",
+     "AIBrennus"
+    ],
+    "by": "model",
+    "candidates": [
+     "Phoenixmod",
+     "Avenger"
+    ],
+    "chosen": 1797255373,
+    "main_enemy": "Phoenixmod",
+    "reason": "Phoenixmod has attacked NORTH 4 times recently, making them the most aggressive threat. Their army seen (2950 troops, 212014 attack) is within reach of NORTH's combined forces, and defeating them would weaken the rival alliance SOUTH.",
+    "time": 1797537187,
+    "uid": 30,
+    "villages": {
+     "77973": [
+      -22,
+      6
+     ],
+     "81602": [
+      -2,
+      -3
+     ],
+     "82002": [
+      -3,
+      -4
+     ],
+     "83606": [
+      -3,
+      -8
+     ],
+     "85604": [
+      -10,
+      -13
+     ],
+     "85605": [
+      -9,
+      -13
+     ]
+    }
+   },
+   "SOUTH": {
+    "bots": [
+     "AISulla",
+     "AIMarius",
+     "AIAlaric",
+     "AIArminius",
+     "AIAmbiorix"
+    ],
+    "by": "rule",
+    "candidates": [],
+    "chosen": 1797255353,
+    "main_enemy": null,
+    "reason": "nobody on the list has attacked the alliance (chosen by rule)",
+    "time": 1797537203,
+    "uid": null,
+    "villages": {}
+   }
+  }
+ },
+ "players": {
+  "10": {
+   "alliance": 1,
+   "alliance_name": "NORTH",
+   "armoury_scout": 15,
+   "bot": true,
+   "name": "AIRoman",
+   "smithy_scout": 15,
+   "tribe": 1
+  },
+  "11": {
+   "alliance": 1,
+   "alliance_name": "NORTH",
+   "armoury_scout": 0,
+   "bot": true,
+   "name": "AILucius",
+   "smithy_scout": 0,
+   "tribe": 1
+  },
+  "12": {
+   "alliance": 1,
+   "alliance_name": "NORTH",
+   "armoury_scout": 10,
+   "bot": true,
+   "name": "AIBrennus",
+   "smithy_scout": 10,
+   "tribe": 3
+  },
+  "13": {
+   "alliance": 2,
+   "alliance_name": "SOUTH",
+   "armoury_scout": 0,
+   "bot": true,
+   "name": "AIMarius",
+   "smithy_scout": 0,
+   "tribe": 1
+  },
+  "14": {
+   "alliance": 2,
+   "alliance_name": "SOUTH",
+   "armoury_scout": 0,
+   "bot": true,
+   "name": "AISulla",
+   "smithy_scout": 0,
+   "tribe": 1
+  },
+  "15": {
+   "alliance": 2,
+   "alliance_name": "SOUTH",
+   "armoury_scout": 0,
+   "bot": true,
+   "name": "AIArminius",
+   "smithy_scout": 0,
+   "tribe": 2
+  },
+  "16": {
+   "alliance": 2,
+   "alliance_name": "SOUTH",
+   "armoury_scout": 0,
+   "bot": true,
+   "name": "AIAmbiorix",
+   "smithy_scout": 0,
+   "tribe": 3
+  },
+  "17": {
+   "alliance": 2,
+   "alliance_name": "SOUTH",
+   "armoury_scout": 0,
+   "bot": true,
+   "name": "AIAlaric",
+   "smithy_scout": 0,
+   "tribe": 2
+  },
+  "19": {
+   "alliance": 2,
+   "alliance_name": "SOUTH",
+   "armoury_scout": 9,
+   "bot": false,
+   "name": "Avenger",
+   "smithy_scout": 10,
+   "tribe": 1
+  },
+  "30": {
+   "alliance": 2,
+   "alliance_name": "SOUTH",
+   "armoury_scout": 0,
+   "bot": false,
+   "name": "Phoenixmod",
+   "smithy_scout": 0,
+   "tribe": 8
+  },
+  "8": {
+   "alliance": 1,
+   "alliance_name": "NORTH",
+   "armoury_scout": 0,
+   "bot": true,
+   "name": "AIBot",
+   "smithy_scout": 0,
+   "tribe": 3
+  },
+  "9": {
+   "alliance": 1,
+   "alliance_name": "NORTH",
+   "armoury_scout": 0,
+   "bot": true,
+   "name": "AITeuton",
+   "smithy_scout": 0,
+   "tribe": 2
+  }
+ },
+ "snapshot": 1797515662,
+ "speed": 5,
+ "villages": {
+  "75187": {
+   "capital": false,
+   "name": "AILucius's village 5",
+   "owner": 11,
+   "pop": 214,
+   "reinforcements": {},
+   "troops": {
+    "1": 144
+   },
+   "wall": 0,
+   "x": -1,
+   "y": 13
+  },
+  "75188": {
+   "capital": false,
+   "name": "AILucius's village 4",
+   "owner": 11,
+   "pop": 390,
+   "reinforcements": {},
+   "troops": {
+    "1": 242,
+    "2": 176
+   },
+   "wall": 0,
+   "x": 0,
+   "y": 13
+  },
+  "75189": {
+   "capital": false,
+   "name": "AILucius's village 3",
+   "owner": 11,
+   "pop": 428,
+   "reinforcements": {},
+   "troops": {
+    "1": 231,
+    "2": 200
+   },
+   "wall": 0,
+   "x": 1,
+   "y": 13
+  },
+  "75190": {
+   "capital": false,
+   "name": "AILucius's village 2",
+   "owner": 11,
+   "pop": 530,
+   "reinforcements": {},
+   "troops": {
+    "1": 200,
+    "2": 201,
+    "3": 330,
+    "4": 40,
+    "5": 215,
+    "6": 200,
+    "7": 36
+   },
+   "wall": 0,
+   "x": 2,
+   "y": 13
+  },
+  "75191": {
+   "capital": true,
+   "name": "AILucius's village",
+   "owner": 11,
+   "pop": 992,
+   "reinforcements": {
+    "31": 12
+   },
+   "troops": {
+    "1": 247,
+    "2": 237,
+    "3": 594,
+    "4": 4,
+    "5": 514,
+    "7": 36,
+    "202": 15
+   },
+   "wall": 0,
+   "x": 3,
+   "y": 13
+  },
+  "75588": {
+   "capital": false,
+   "name": "AILucius's village 6",
+   "owner": 11,
+   "pop": 148,
+   "reinforcements": {},
+   "troops": {
+    "10": 3
+   },
+   "wall": 0,
+   "x": -1,
+   "y": 12
+  },
+  "77185": {
+   "capital": true,
+   "name": "AIBot's village",
+   "owner": 8,
+   "pop": 1051,
+   "reinforcements": {
+    "1": 297,
+    "2": 201,
+    "11": 192,
+    "12": 237,
+    "15": 123,
+    "21": 408,
+    "26": 32,
+    "39": 1,
+    "202": 8,
+    "212": 7,
+    "222": 6
+   },
+   "troops": {
+    "21": 136,
+    "22": 138,
+    "23": 4,
+    "24": 20,
+    "27": 29,
+    "222": 13
+   },
+   "wall": 19,
+   "x": -8,
+   "y": 8
+  },
+  "77586": {
+   "capital": false,
+   "name": "AIBot's village 2",
+   "owner": 8,
+   "pop": 524,
+   "reinforcements": {},
+   "troops": {
+    "21": 200,
+    "22": 196,
+    "23": 40,
+    "24": 239,
+    "26": 48,
+    "27": 7
+   },
+   "wall": 10,
+   "x": -8,
+   "y": 7
+  },
+  "77599": {
+   "capital": false,
+   "name": "AIRoman's village 5",
+   "owner": 10,
+   "pop": 211,
+   "reinforcements": {},
+   "troops": {
+    "1": 20
+   },
+   "wall": 0,
+   "x": 5,
+   "y": 7
+  },
+  "77600": {
+   "capital": false,
+   "name": "AIRoman's village 4",
+   "owner": 10,
+   "pop": 369,
+   "reinforcements": {},
+   "troops": {
+    "1": 228
+   },
+   "wall": 0,
+   "x": 6,
+   "y": 7
+  },
+  "77601": {
+   "capital": false,
+   "name": "AIRoman's village 3",
+   "owner": 10,
+   "pop": 496,
+   "reinforcements": {},
+   "troops": {
+    "1": 231,
+    "2": 201
+   },
+   "wall": 0,
+   "x": 7,
+   "y": 7
+  },
+  "77602": {
+   "capital": false,
+   "name": "AIRoman's village 2",
+   "owner": 10,
+   "pop": 558,
+   "reinforcements": {},
+   "troops": {
+    "1": 121,
+    "2": 222,
+    "3": 330,
+    "4": 40,
+    "5": 38,
+    "7": 36
+   },
+   "wall": 0,
+   "x": 8,
+   "y": 7
+  },
+  "77603": {
+   "capital": true,
+   "name": "AIRoman's village",
+   "owner": 10,
+   "pop": 1089,
+   "reinforcements": {
+    "1": 307,
+    "2": 201,
+    "11": 229,
+    "12": 160,
+    "15": 123,
+    "21": 443,
+    "26": 16,
+    "202": 4,
+    "212": 4,
+    "222": 4
+   },
+   "troops": {
+    "1": 51,
+    "2": 1518,
+    "3": 21,
+    "4": 10,
+    "5": 44,
+    "6": 39,
+    "202": 14
+   },
+   "wall": 0,
+   "x": 9,
+   "y": 7
+  },
+  "77973": {
+   "capital": false,
+   "name": "Phoenixmod's village 6",
+   "owner": 30,
+   "pop": 65,
+   "reinforcements": {},
+   "troops": {},
+   "wall": 1,
+   "x": -22,
+   "y": 6
+  },
+  "77985": {
+   "capital": false,
+   "name": "AIBot's village 5",
+   "owner": 8,
+   "pop": 163,
+   "reinforcements": {},
+   "troops": {
+    "21": 23
+   },
+   "wall": 3,
+   "x": -10,
+   "y": 6
+  },
+  "77986": {
+   "capital": false,
+   "name": "AIBot's village 4",
+   "owner": 8,
+   "pop": 373,
+   "reinforcements": {},
+   "troops": {
+    "21": 380
+   },
+   "wall": 10,
+   "x": -9,
+   "y": 6
+  },
+  "77987": {
+   "capital": false,
+   "name": "AIBot's village 3",
+   "owner": 8,
+   "pop": 436,
+   "reinforcements": {},
+   "troops": {
+    "21": 289
+   },
+   "wall": 10,
+   "x": -8,
+   "y": 6
+  },
+  "78000": {
+   "capital": false,
+   "name": "AIRoman's village 6",
+   "owner": 10,
+   "pop": 156,
+   "reinforcements": {},
+   "troops": {
+    "1": 29,
+    "10": 1
+   },
+   "wall": 0,
+   "x": 5,
+   "y": 6
+  },
+  "78810": {
+   "capital": true,
+   "name": "AIBrennus's village",
+   "owner": 12,
+   "pop": 993,
+   "reinforcements": {
+    "31": 8,
+    "39": 1
+   },
+   "troops": {
+    "21": 201,
+    "22": 330,
+    "23": 4,
+    "24": 239,
+    "26": 49,
+    "27": 46,
+    "222": 16
+   },
+   "wall": 17,
+   "x": 13,
+   "y": 4
+  },
+  "79180": {
+   "capital": false,
+   "name": "AITeuton's village 5",
+   "owner": 9,
+   "pop": 200,
+   "reinforcements": {},
+   "troops": {
+    "11": 148
+   },
+   "wall": 0,
+   "x": -18,
+   "y": 3
+  },
+  "79181": {
+   "capital": false,
+   "name": "AITeuton's village 4",
+   "owner": 9,
+   "pop": 406,
+   "reinforcements": {},
+   "troops": {
+    "11": 321,
+    "12": 200,
+    "15": 31
+   },
+   "wall": 0,
+   "x": -17,
+   "y": 3
+  },
+  "79182": {
+   "capital": false,
+   "name": "AITeuton's village 3",
+   "owner": 9,
+   "pop": 442,
+   "reinforcements": {},
+   "troops": {
+    "11": 231,
+    "12": 201,
+    "15": 200
+   },
+   "wall": 0,
+   "x": -16,
+   "y": 3
+  },
+  "79183": {
+   "capital": false,
+   "name": "AITeuton's village 2",
+   "owner": 9,
+   "pop": 512,
+   "reinforcements": {},
+   "troops": {
+    "11": 88,
+    "12": 200,
+    "13": 173,
+    "14": 41,
+    "15": 150
+   },
+   "wall": 0,
+   "x": -15,
+   "y": 3
+  },
+  "79184": {
+   "capital": true,
+   "name": "AITeuton's village",
+   "owner": 9,
+   "pop": 1010,
+   "reinforcements": {
+    "31": 7,
+    "33": 2
+   },
+   "troops": {
+    "11": 48,
+    "12": 200,
+    "13": 514,
+    "14": 37,
+    "15": 200,
+    "16": 267,
+    "17": 36,
+    "212": 15
+   },
+   "wall": 0,
+   "x": -14,
+   "y": 3
+  },
+  "79201": {
+   "capital": false,
+   "name": "Valentia",
+   "owner": 19,
+   "pop": 645,
+   "reinforcements": {
+    "1": 100,
+    "2": 200,
+    "4": 20,
+    "201": 100,
+    "202": 100
+   },
+   "troops": {},
+   "wall": 20,
+   "x": 3,
+   "y": 3
+  },
+  "79209": {
+   "capital": false,
+   "name": "AIBrennus's village 4",
+   "owner": 12,
+   "pop": 343,
+   "reinforcements": {},
+   "troops": {
+    "21": 280
+   },
+   "wall": 8,
+   "x": 11,
+   "y": 3
+  },
+  "79210": {
+   "capital": false,
+   "name": "AIBrennus's village 3",
+   "owner": 12,
+   "pop": 408,
+   "reinforcements": {},
+   "troops": {
+    "21": 366
+   },
+   "wall": 10,
+   "x": 12,
+   "y": 3
+  },
+  "79211": {
+   "capital": false,
+   "name": "AIBrennus's village 2",
+   "owner": 12,
+   "pop": 592,
+   "reinforcements": {},
+   "troops": {
+    "21": 200,
+    "22": 71,
+    "23": 40,
+    "24": 154,
+    "27": 4
+   },
+   "wall": 10,
+   "x": 13,
+   "y": 3
+  },
+  "79610": {
+   "capital": false,
+   "name": "AIBrennus's village 5",
+   "owner": 12,
+   "pop": 198,
+   "reinforcements": {},
+   "troops": {
+    "21": 118
+   },
+   "wall": 3,
+   "x": 11,
+   "y": 2
+  },
+  "81205": {
+   "capital": true,
+   "name": "Tibirius",
+   "owner": 19,
+   "pop": 1148,
+   "reinforcements": {
+    "31": 449,
+    "32": 431,
+    "33": 370,
+    "34": 251,
+    "35": 269,
+    "36": 169,
+    "37": 222,
+    "38": 167,
+    "39": 171,
+    "40": 73
+   },
+   "troops": {
+    "1": 700,
+    "2": 240,
+    "3": 1300,
+    "4": 31,
+    "5": 1600,
+    "6": 1961,
+    "201": 900,
+    "202": 900
+   },
+   "wall": 20,
+   "x": 2,
+   "y": -2
+  },
+  "81212": {
+   "capital": false,
+   "name": "AISulla's village 5",
+   "owner": 14,
+   "pop": 61,
+   "reinforcements": {},
+   "troops": {},
+   "wall": 0,
+   "x": 9,
+   "y": -2
+  },
+  "81213": {
+   "capital": false,
+   "name": "AISulla's village 4",
+   "owner": 14,
+   "pop": 199,
+   "reinforcements": {},
+   "troops": {
+    "1": 10
+   },
+   "wall": 0,
+   "x": 10,
+   "y": -2
+  },
+  "81214": {
+   "capital": false,
+   "name": "AISulla's village 3",
+   "owner": 14,
+   "pop": 246,
+   "reinforcements": {},
+   "troops": {
+    "1": 149,
+    "2": 1
+   },
+   "wall": 0,
+   "x": 11,
+   "y": -2
+  },
+  "81215": {
+   "capital": false,
+   "name": "AISulla's village 2",
+   "owner": 14,
+   "pop": 367,
+   "reinforcements": {},
+   "troops": {
+    "1": 329,
+    "2": 200
+   },
+   "wall": 0,
+   "x": 12,
+   "y": -2
+  },
+  "81216": {
+   "capital": true,
+   "name": "AISulla's village",
+   "owner": 14,
+   "pop": 915,
+   "reinforcements": {
+    "31": 8
+   },
+   "troops": {
+    "1": 361,
+    "2": 281,
+    "3": 285,
+    "4": 10,
+    "5": 30,
+    "6": 148,
+    "7": 45,
+    "202": 22
+   },
+   "wall": 0,
+   "x": 13,
+   "y": -2
+  },
+  "81588": {
+   "capital": false,
+   "name": "AIAlaric's village 4",
+   "owner": 17,
+   "pop": 192,
+   "reinforcements": {},
+   "troops": {
+    "11": 130,
+    "20": 1
+   },
+   "wall": 0,
+   "x": -16,
+   "y": -3
+  },
+  "81589": {
+   "capital": false,
+   "name": "AIAlaric's village 3",
+   "owner": 17,
+   "pop": 240,
+   "reinforcements": {},
+   "troops": {
+    "11": 230,
+    "12": 52
+   },
+   "wall": 0,
+   "x": -15,
+   "y": -3
+  },
+  "81590": {
+   "capital": false,
+   "name": "AIAlaric's village 2",
+   "owner": 17,
+   "pop": 282,
+   "reinforcements": {},
+   "troops": {
+    "11": 230,
+    "12": 200,
+    "14": 4
+   },
+   "wall": 0,
+   "x": -14,
+   "y": -3
+  },
+  "81591": {
+   "capital": true,
+   "name": "AIAlaric's village",
+   "owner": 17,
+   "pop": 952,
+   "reinforcements": {
+    "31": 12,
+    "36": 1,
+    "37": 2,
+    "39": 1
+   },
+   "troops": {
+    "11": 71,
+    "12": 200,
+    "13": 330,
+    "14": 10,
+    "15": 201,
+    "16": 135,
+    "17": 38,
+    "212": 15
+   },
+   "wall": 0,
+   "x": -13,
+   "y": -3
+  },
+  "81602": {
+   "capital": true,
+   "name": "Wardmire",
+   "owner": 30,
+   "pop": 1168,
+   "reinforcements": {
+    "31": 124,
+    "32": 88,
+    "33": 122,
+    "34": 77,
+    "35": 70,
+    "36": 44,
+    "37": 48,
+    "38": 45,
+    "39": 15,
+    "40": 12
+   },
+   "troops": {
+    "71": 25,
+    "72": 2,
+    "73": 531,
+    "74": 39,
+    "75": 305,
+    "76": 235,
+    "77": 94,
+    "271": 1245
+   },
+   "wall": 16,
+   "x": -2,
+   "y": -3
+  },
+  "81605": {
+   "capital": false,
+   "name": "Caesarea",
+   "owner": 19,
+   "pop": 858,
+   "reinforcements": {
+    "1": 100,
+    "2": 200,
+    "4": 20,
+    "201": 100,
+    "202": 100
+   },
+   "troops": {},
+   "wall": 20,
+   "x": 1,
+   "y": -3
+  },
+  "82002": {
+   "capital": false,
+   "name": "Thornsteed",
+   "owner": 30,
+   "pop": 643,
+   "reinforcements": {
+    "31": 51,
+    "32": 79,
+    "33": 26,
+    "34": 16,
+    "35": 21,
+    "36": 17,
+    "37": 13
+   },
+   "troops": {
+    "71": 166,
+    "73": 5,
+    "75": 13,
+    "271": 7
+   },
+   "wall": 11,
+   "x": -3,
+   "y": -4
+  },
+  "82808": {
+   "capital": false,
+   "name": "Aquileia",
+   "owner": 19,
+   "pop": 844,
+   "reinforcements": {
+    "1": 100,
+    "2": 200,
+    "4": 20,
+    "201": 100,
+    "202": 100
+   },
+   "troops": {},
+   "wall": 20,
+   "x": 1,
+   "y": -6
+  },
+  "83197": {
+   "capital": false,
+   "name": "AIArminius's village 4",
+   "owner": 15,
+   "pop": 188,
+   "reinforcements": {},
+   "troops": {
+    "11": 115
+   },
+   "wall": 0,
+   "x": -11,
+   "y": -7
+  },
+  "83198": {
+   "capital": false,
+   "name": "AIArminius's village 3",
+   "owner": 15,
+   "pop": 236,
+   "reinforcements": {},
+   "troops": {
+    "11": 230
+   },
+   "wall": 0,
+   "x": -10,
+   "y": -7
+  },
+  "83199": {
+   "capital": false,
+   "name": "AIArminius's village 2",
+   "owner": 15,
+   "pop": 286,
+   "reinforcements": {},
+   "troops": {
+    "11": 262,
+    "12": 200
+   },
+   "wall": 0,
+   "x": -9,
+   "y": -7
+  },
+  "83200": {
+   "capital": true,
+   "name": "AIArminius's village",
+   "owner": 15,
+   "pop": 956,
+   "reinforcements": {
+    "31": 9,
+    "33": 1,
+    "37": 2
+   },
+   "troops": {
+    "11": 335,
+    "12": 315,
+    "13": 330,
+    "14": 10,
+    "15": 230,
+    "16": 194,
+    "17": 42,
+    "212": 22
+   },
+   "wall": 0,
+   "x": -8,
+   "y": -7
+  },
+  "83606": {
+   "capital": false,
+   "name": "Rhodonvale",
+   "owner": 30,
+   "pop": 353,
+   "reinforcements": {},
+   "troops": {},
+   "wall": 7,
+   "x": -3,
+   "y": -8
+  },
+  "84008": {
+   "capital": false,
+   "name": "Parisiorum",
+   "owner": 19,
+   "pop": 461,
+   "reinforcements": {
+    "1": 100,
+    "2": 200,
+    "4": 20,
+    "201": 100,
+    "202": 100
+   },
+   "troops": {
+    "1": 100,
+    "3": 100,
+    "6": 174,
+    "201": 100,
+    "202": 100
+   },
+   "wall": 10,
+   "x": -2,
+   "y": -9
+  },
+  "84014": {
+   "capital": false,
+   "name": "AIMarius's village 4",
+   "owner": 13,
+   "pop": 174,
+   "reinforcements": {},
+   "troops": {
+    "1": 3
+   },
+   "wall": 0,
+   "x": 4,
+   "y": -9
+  },
+  "84015": {
+   "capital": false,
+   "name": "AIMarius's village 3",
+   "owner": 13,
+   "pop": 291,
+   "reinforcements": {},
+   "troops": {
+    "1": 229,
+    "2": 7
+   },
+   "wall": 0,
+   "x": 5,
+   "y": -9
+  },
+  "84016": {
+   "capital": false,
+   "name": "AIMarius's village 2",
+   "owner": 13,
+   "pop": 322,
+   "reinforcements": {},
+   "troops": {
+    "1": 230,
+    "2": 111
+   },
+   "wall": 0,
+   "x": 6,
+   "y": -9
+  },
+  "84017": {
+   "capital": true,
+   "name": "AIMarius's village",
+   "owner": 13,
+   "pop": 960,
+   "reinforcements": {
+    "31": 2,
+    "36": 1,
+    "37": 3,
+    "38": 1,
+    "39": 7
+   },
+   "troops": {
+    "1": 201,
+    "2": 200,
+    "3": 330,
+    "4": 12,
+    "5": 20,
+    "6": 146,
+    "7": 36,
+    "202": 15
+   },
+   "wall": 0,
+   "x": 7,
+   "y": -9
+  },
+  "84815": {
+   "capital": false,
+   "name": "Pompii",
+   "owner": 19,
+   "pop": 486,
+   "reinforcements": {
+    "1": 100,
+    "2": 200,
+    "4": 20,
+    "201": 100,
+    "202": 100
+   },
+   "troops": {},
+   "wall": 10,
+   "x": 3,
+   "y": -11
+  },
+  "85604": {
+   "capital": false,
+   "name": "Neovuni",
+   "owner": 30,
+   "pop": 203,
+   "reinforcements": {},
+   "troops": {},
+   "wall": 1,
+   "x": -10,
+   "y": -13
+  },
+  "85605": {
+   "capital": false,
+   "name": "Namea",
+   "owner": 30,
+   "pop": 587,
+   "reinforcements": {},
+   "troops": {},
+   "wall": 8,
+   "x": -9,
+   "y": -13
+  },
+  "85608": {
+   "capital": false,
+   "name": "AIAmbiorix's village 4",
+   "owner": 16,
+   "pop": 173,
+   "reinforcements": {},
+   "troops": {
+    "21": 1
+   },
+   "wall": 2,
+   "x": -6,
+   "y": -13
+  },
+  "85609": {
+   "capital": false,
+   "name": "AIAmbiorix's village 3",
+   "owner": 16,
+   "pop": 229,
+   "reinforcements": {},
+   "troops": {
+    "21": 200
+   },
+   "wall": 3,
+   "x": -5,
+   "y": -13
+  },
+  "85610": {
+   "capital": false,
+   "name": "AIAmbiorix's village 2",
+   "owner": 16,
+   "pop": 300,
+   "reinforcements": {},
+   "troops": {
+    "21": 219
+   },
+   "wall": 0,
+   "x": -4,
+   "y": -13
+  },
+  "85611": {
+   "capital": true,
+   "name": "AIAmbiorix's village",
+   "owner": 16,
+   "pop": 923,
+   "reinforcements": {
+    "31": 11,
+    "33": 2
+   },
+   "troops": {
+    "21": 341,
+    "22": 271,
+    "23": 11,
+    "24": 223,
+    "27": 36,
+    "222": 22
+   },
+   "wall": 12,
+   "x": -3,
+   "y": -13
+  },
+  "86424": {
+   "capital": false,
+   "name": "Agrippina",
+   "owner": 19,
+   "pop": 155,
+   "reinforcements": {
+    "1": 100,
+    "2": 200,
+    "4": 20,
+    "201": 100,
+    "202": 100
+   },
+   "troops": {},
+   "wall": 2,
+   "x": 8,
+   "y": -15
+  }
+ }
+}

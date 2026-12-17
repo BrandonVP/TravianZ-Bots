@@ -165,9 +165,10 @@ try:
     fact, done = ask(rom, plan)
     check("the same village again: already looking into it", not done and "already looking" in fact and len(state(rom)) == 1, fact)
     acts = round_(rom, plan)
-    check("first round: three scouts go, and the alliance knows a party is on its way",
+    # 2026-12-17: a village never scouted needs scout_first (100); with 12 at home, all 12 go (a member waits)
+    check("first round: the bot's 12 scouts go (fewer than the 100 wanted), and the alliance knows a party is on its way",
           len(acts) == 1 and len(rom.client.sent) == 1 and rom.client.sent[0]["xy"] == (-2, -3)
-          and rom.client.sent[0]["slots"] == {4: 3} and rom.client.sent[0]["spy"] == 1
+          and rom.client.sent[0]["slots"] == {4: 12} and rom.client.sent[0]["spy"] == 1
           and rom.hostiles.scouting()["81602"].get("sent"), rom.client.sent)
     ask(luc, plan)
     round_(luc, plan)

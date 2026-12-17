@@ -30,6 +30,7 @@ INCIDENT_GAP_S = 3600        # movements first seen within an hour of an attack'
 REPEAT_WINDOW_DAYS = 14      # attacks this far back count towards "attacked again"
 MAX_LEVEL = 3
 EXTRA_DAYS_PER_LEVEL = 2     # a repeat attacker stays hostile this much longer per level
+ARMY_MAX_AGE_S = 6 * 3600    # a bot's army record (note_army) older than this no longer counts
 
 
 def _load(path):
@@ -125,6 +126,10 @@ class Hostiles:
         data = _load(self.path)
         return {int(u): p["force"] for u, p in data["players"].items() if p.get("force")}
 
+    def player(self, uid):
+        """The hostile list's record of one player (None if not on it)."""
+        return _load(self.path)["players"].get(str(uid))
+
     def active(self, days, now=None):
         """{uid: record} of players who attacked THIS bot's alliance within `days` (nobody before the first
         alliance feed has been read). Never a bot, never a member of the alliance."""
@@ -191,8 +196,10 @@ class Hostiles:
             rec["sent"], rec["sent_by"] = now or time.time(), bot
             _save(self.path, data)
 
-    def note_scouted(self, wref, def_troops, info, bot, now=None):
-        """A scouting report came in (`def_troops` None: the party died). Returns the parties lost in a row."""
+    def note_scouted(self, wref, def_troops, info, bot, now=None, party=0):
+        """A scouting report came in (`def_troops` None: the party died; `party`: how many scouts went). Returns
+        the parties lost in a row. A lost party does not erase what the last good report saw ("good"), and the
+        biggest party lost since then ("lost_party") sets the size of the next one (2026-12-17)."""
         if self.alliance is None:
             return 0
         with _LOCK:
@@ -202,6 +209,11 @@ class Hostiles:
             rec = mine.setdefault(str(wref), {})
             rec.update({"time": now, "def_troops": def_troops, "info": info, "bot": bot,
                         "fails": rec.get("fails", 0) + 1 if def_troops is None else 0})
+            if def_troops is None:
+                rec["lost_party"] = max(rec.get("lost_party", 0), int(party or 0))
+            else:
+                rec["good"] = {"time": now, "def_troops": def_troops}
+                rec.pop("lost_party", None)
             rec.pop("sent", None), rec.pop("sent_by", None), rec.pop("strong", None)
             for w in [w for w, r in mine.items() if now - max(r.get("time", 0), r.get("sent", 0)) > 14 * 86400]:
                 del mine[w]
@@ -220,6 +232,36 @@ class Hostiles:
             if rec and rec.get("time") and not rec.get("strong"):
                 rec["strong"] = now or time.time()
                 _save(self.path, data)
+
+    # --- the alliance's armies: who keeps the scouts, and what the bots could strike together (2026-12-17) ---
+
+    def note_army(self, bot, attack, scouts, now=None):
+        """This bot's attack power and scouts at home, for the alliance's other bots (one record per bot)."""
+        if self.alliance is None:
+            return
+        with _LOCK:
+            data = _load(self.path)
+            data.setdefault("armies", {}).setdefault(self.alliance, {})[bot] = {
+                "attack": int(attack), "scouts": int(scouts), "time": now or time.time()}
+            _save(self.path, data)
+
+    def armies(self, now=None, max_age=ARMY_MAX_AGE_S):
+        """{bot: {"attack", "scouts", "time"}} of THIS alliance's bots that reported lately."""
+        if self.alliance is None:
+            return {}
+        now = now or time.time()
+        mine = (_load(self.path).get("armies") or {}).get(self.alliance, {})
+        return {b: r for b, r in mine.items() if now - r.get("time", 0) <= max_age}
+
+    def scout_bot(self, now=None):
+        """The bot that keeps the alliance's scout corps: the one with the biggest army (it strikes most, and
+        its corps stands in its army village). Small parties from five bots all died; one big one gets through."""
+        arm = self.armies(now)
+        return max(arm, key=lambda b: (arm[b]["attack"], b)) if arm else None
+
+    def alliance_attack(self, now=None):
+        """The alliance's bots' attack power together (what a joint strike could bring at most)."""
+        return sum(r["attack"] for r in self.armies(now).values())
 
     def tell_once(self, uid, victim, now=None):
         """True the first time a victim is to be told that this player was answered; True again only after the

@@ -66,7 +66,7 @@ check("the small-player floor is 500", plan["counter"]["min_player_pop"] == 500)
 coords = {1: (9, 7)}
 MAPV = {"81602": {"x": -2, "y": -3, "owner": "Phoenixmod"}, "82002": {"x": -1, "y": -4, "owner": "Phoenixmod"}}
 POP = {81602: 1009, 82002: 414}
-army_home = {3: 276, 7: 18, 4: 12}
+army_home = {3: 276, 7: 18, 4: 100}   # 100 scouts: a first scouting party (scout_first, 2026-12-17)
 
 c, a = setup("a", FORCE, {})
 acts = a.strikes(village(dict(army_home)), coords, plan, "AIRoman", set(), POP, map_villages=MAPV)
@@ -97,7 +97,8 @@ check("a player the map does not know: not protected by the floor", len(c.sent) 
 def capped(name, force, scouted):
     c, a = setup(name, force, scouted)
     for bot in ("AIBot", "AIBrennus"):                  # two strikes today: the limit for a first attack
-        a.hostiles.note_strike(30, bot, 81602, {3: 100}, now - 3600)
+        a.hostiles.note_strike(30, bot, 82002, {3: 100}, now - 3600)   # his other village (a strike on this one
+                                                                       # stops a joint strike on the old report, 2026-12-17)
     return c, a
 
 c, a = capped("f", {"71": 40}, {})

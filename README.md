@@ -193,9 +193,23 @@ garrison. The bots build no Treasury and take no relics themselves.
 Game side (dev 2026-11-13): `GameEngine/BotFeed.php` adds `ww`, `ww_level` and `relics` to each village of
 `ajax.php?f=tzbot&a=ally`.
 
-Testing on the dev game (`http://192.168.68.205/dev`, a copy of the world): `devtests/` holds read-only and
-dry-run checks (`probe`, `letters_test`, `strike_test`, `support_advisor_test`), run with the bot-dev folder
-mounted at `/app`.
+## Testing (offline, before every change goes to the NAS)
+
+    python tests/run_all.py            # everything, about 20 s; exit code 0 = all passed
+    python tests/run_all.py --quick    # without the four-day simulations
+    python tests/simulate.py --notes   # four days of the NORTH bots' army, printed with their log lines
+    python tests/simulate.py --code ..\other-copy   # the same with another copy of travbot/, to compare
+
+`tests/sim/` is a small offline copy of the game: villages, troops, movements, the game's scouting fight and
+its battle rule, reports. The bots' real army code (`army.py`, `intel.py`, `ops.py`) plays against it through a
+fake client, on a game clock, so days take seconds. The world comes from a database dump
+(`tests/tools/make_fixture.py`, see `tests/README.md`); `tests/fixtures/world-2026-12-17.json` is the bots and
+the players on their hostile list on 17 Dec. `tests/test_*.py` are unittest checks; `run_all.py` also runs every
+`devtests/*_test.py` that needs no game.
+
+Testing on the dev game (`http://192.168.68.205/dev`, a copy of the world): the other `devtests/` scripts are
+read-only and dry-run checks (`probe`, `letters_test`, `strike_test`, `support_advisor_test`), run with the
+bot-dev folder mounted at `/app`.
 
 ## Several bots
 

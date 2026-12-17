@@ -242,15 +242,19 @@ class Asks:
             self._off(a, "no_report", now)     # sent once and nothing came back in time
             return []
         scout = combat.SCOUTS.get(self.bot.tribe)
-        per_run = cfg["scouts_per_run"]
+        # one party big enough for what the village showed (travbot/army.py scout_need, 2026-12-17); without a
+        # village that holds that many, the best this bot has, if at least scout_min (a member is waiting)
+        need, _ = army.scout_need(key, host.scouting(), cfg, fails)
+        have = max((v["state"]["troops"].get(scout, 0) for v in villages
+                    if coords.get(v["id"]) and rules.find_slot(v["state"], "Rally Point")), default=0) if scout else 0
+        n = need if have >= need else have if have >= cfg["scout_min"] else need
         near = []
         for v in villages:
             c = coords.get(v["id"])
             st = v["state"]
-            if scout and c and rules.find_slot(st, "Rally Point") and st["troops"].get(scout, 0) >= per_run:
+            if scout and c and rules.find_slot(st, "Rally Point") and st["troops"].get(scout, 0) >= n:
                 near.append((math.hypot(c[0] - a["x"], c[1] - a["y"]), v["name"], v))
         for _, _, v in sorted(near, key=lambda t: t[:2]):
-            n = min(v["state"]["troops"].get(scout, 0), per_run * 3 ** min(fails, 3))
             sent = army._send(v, a["x"], a["y"], 3, {combat.slot_of(scout): n},
                               f"scout {self.where(a)} before the attack {a['member']} asked for", spy=1)
             if not sent:
@@ -273,7 +277,8 @@ class Asks:
         if op and now - op.get("ended", 0) < opsmod.COOLDOWN_S:
             self._off(a, "cooldown", now, op=op)
             return
-        force = None if a["etruscan"] else self.bot.hostiles.forces().get(a["owner_uid"])
+        # the army a hostile player last sent counts in the village it came from only (2026-12-17)
+        force = None if a["etruscan"] else combat.army_force(self.bot.hostiles.player(a["owner_uid"]), a["wref"])
         expect = combat.expected_defenders(seen["def_troops"], force)
         a["saw"] = {"time": seen["time"], "troops": {str(u): n for u, n in expect.items()}}
         extra = {"ask": {"bot": self.me, "member": a["member"]}}

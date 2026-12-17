@@ -254,6 +254,17 @@ DEFAULT_PLAN = {
         "min_player_pop": 500,
         "scout_max_age_h": 6,
         "scouts_per_run": 3,
+        # scouting by the numbers (2026-12-17, travbot/combat.py scout_party): a party is sized to the scouts
+        # the village showed so that at most scout_max_loss of it dies; a village never scouted gets scout_first,
+        # one that showed no scouts scout_min; after a party died the next is scout_grow times the biggest lost.
+        # The bot with the alliance's biggest army keeps scout_corps scouts for it (the others keep army.scouts).
+        # A village whose last good report shows more defence than all the alliance's bots could strike is not
+        # scouted again for a day (Avenger's capital: 558 scouts lost in 51 parties, 13-17 Dec).
+        "scout_max_loss": 0.2,
+        "scout_first": 100,
+        "scout_min": 10,
+        "scout_grow": 4,
+        "scout_corps": 200,
     },
     "requests": {
         # members' letters become actions (travbot/letters.py)

@@ -10,10 +10,23 @@ Fair play (Brandon 2026-11-13: no heavy raiding of active players; "you want an 
 - the force is sized to win with a margin and to roughly what the attacker sent (`size_factor`), not more, but
   never less than `min_share` of the army at home: an empty village and an unknown attacker used to mean a
   "strike" of one soldier of each kind;
-- a scouting run comes first, so the bots don't throw troops at an army they can't beat. Scouts that do not
-  come back are followed by three times as many half an hour later (then all of them), not by the same three
-  every six hours: a player with a few scouts at home was safe from every strike. Three bigger parties go
-  (30 minutes, 1 hour, 2 hours apart); if those die too the village is left alone for a day (2026-12-14).
+- a scouting run comes first, so the bots don't throw troops at an army they can't beat. Since 2026-12-17 a
+  party is sized to the village (combat.scout_party, scout_need below): to the scouts its last good report
+  showed, so that at most counter.scout_max_loss of the party dies; scout_first (100) for a village never seen;
+  after a lost party at least scout_grow (4) times the biggest one lost. A bot without that many scouts in one
+  village sends none (it says so once a day): the game kills every attacking scout while the defence is the
+  bigger, so small parties all died (13-17 Dec: 611 scouts lost, 558 at Avenger's capital in parties of 3-40,
+  where 100 get through for about 28). The bot with the alliance's biggest army keeps counter.scout_corps
+  scouts for this (Hostiles.scout_bot); the others keep army.scouts. Lost parties are followed after half an
+  hour, an hour, two hours; after four the village is left alone for a day (2026-12-14).
+- a village whose last good report (since its owner last attacked) shows more than all the alliance's bots
+  could strike together is not scouted for a day: a report would change nothing (2026-12-17).
+- a player's army (the "force" a defence report showed) is expected in the villages they attacked from only,
+  not in all of them (2026-12-17: Phoenixmod's one army made his three empty villages "too strong" for four
+  days; nothing was struck and they were scouted again and again). A won strike's report counts as a scouting
+  report (every defender fell), and the alliance's next strike on that village waits 3-6 hours, a joint
+  strike included. While the day's strikes on a player are used up, a village with a report is scouted again
+  after a day, not after six hours. tests/test_sim.py plays four days of this offline.
 - scouting is shared within the alliance (hostiles.json, travbot/intel.py): one bot's report, or its dead
   scouts, counts for all of them, and no bot sends a party while another's is on its way (2026-12-14: five
   North bots each scouted each of the main enemy's five villages every six hours).
@@ -28,9 +41,7 @@ Brandon 2026-12-11 "a little more aggressive": hostile for 5 days (was 3), two s
 (was one), at least three quarters of the army (was half), within 30 squares (was 25).
 
 Attacking again raises the answer (Brandon 2026-12-11, for anyone; levels in travbot/intel.py). From the second
-attack on: the first scouting party is 9 instead of 3 (27 from the third attack; the game lets scouts through
-by numbers: 35 per attacking scout against 20 per defending scout and the wall, and all die only when the
-defence is the bigger), the villages that strike keep twice (three, four times) as many scouts, the whole army
+attack on: the villages that strike keep twice (three, four times) as many scouts, the whole army
 goes instead of three quarters, one more strike a day per level, the same bot again after 3 hours instead of 6,
 and every village of the player that the bot's map knows is a target, not only the ones they attacked from.
 The margin, the minimum population and "no catapults, no chiefs" do not change.
@@ -56,6 +67,8 @@ SCOUT_RETRY_S = 30 * 60      # scouts that died are followed by a bigger party a
 SCOUT_TRIES = 3              # bigger parties sent after the first one died (30 min, 1 h, 2 h apart) ...
 SCOUT_REST_S = 24 * 3600     # ... then the village is left alone this long before one more party goes
 SCOUT_STRONG_S = 24 * 3600   # a village found too strong to strike is looked at again only after this
+OLD_PARTY_MAX = 40           # the biggest scouting party the code before 17 Dec sent (10 scouts kept, x4 threat)
+FORTRESS_MEMORY_S = 3 * 86400   # a good report this old still shows a village too strong for the whole alliance
 STRIKE_RETRY_S = 6 * 3600    # a target that was too strong / refused is looked at again after this
 EXACT_LEAD_S = 4             # a wave of a joint strike is sent this many seconds before its departure time ...
 EXACT_LATE_S = 30            # ... and not at all once it is this late (it would land alone)
@@ -86,11 +99,12 @@ class Army:
         self.path = state_dir / "army.json"
         self.data = _load(self.path, {})
         for k, v in (("scouted", {}), ("scouting", {}), ("skip", {}), ("schedule", []), ("seen_reports", []),
-                     ("log", []), ("scout_fail", {}), ("ops", []), ("waves", [])):
+                     ("log", []), ("scout_fail", {}), ("ops", []), ("waves", []), ("scout_short", {})):
             self.data.setdefault(k, v)
         self.ops = Ops(state_dir.parent)   # joint strikes of the alliance's bots (travbot/ops.py)
         self.upgrades_checked = 0.0
         self.threat = 0   # highest level among the alliance's hostile players (set by strikes(), 0 = none repeat)
+        self.scout_corps = False   # this bot keeps the alliance's scout corps (set by strikes(), see targets())
 
     def save(self):
         if self.dry_run:
@@ -129,7 +143,9 @@ class Army:
             out[combat.unit_id(self.tribe, 8)] = int(size * a["catapult_share"])  # catapults: Etruscan targets only
         scout = combat.SCOUTS.get(self.tribe)
         if scout:
-            out[scout] = a["scouts"] * (1 + self.threat)   # bigger scouting parties against a repeat attacker
+            # the bot with the alliance's biggest army keeps its scout corps (2026-12-17); the others a few
+            corps = plan.get("counter", {}).get("scout_corps", 0) if self.scout_corps else 0
+            out[scout] = max(a["scouts"] * (1 + self.threat), corps // max(1, armies))
         return {u: n for u, n in out.items() if n > 0}
 
     def village_step(self, vid, state, role, plan, phase, reserved, actions, villages=1, armies=1, extra=None,
@@ -271,10 +287,25 @@ class Army:
             # this bot's own wave of a joint strike has landed: its report goes into the operation's record
             landed = [w for w in self.data["waves"] if w["land"] <= time.time()]
             mine = bool(landed) and " attacks " in topic and any(topic.startswith(n + " ") for n in own_names)
-            if not attacked and not scouted and not mine:
+            # this bot's own strike on a village it scouts: a won attack's report shows the village as well as
+            # a scouting party would (2026-12-17: every strike was followed by another party, another alarm)
+            struck = not mine and " attacks " in topic and any(topic.startswith(n + " ") for n in own_names)
+            if not attacked and not scouted and not mine and not struck:
                 continue
             d = self.c.report_detail(rid)
             if not d:
+                continue
+            if struck:
+                key = str(d.get("target"))
+                if key in self.data["skip"] and d.get("def_troops") is not None and sum((d.get("sent") or {}).values()) \
+                        > sum((d.get("dead") or {}).values()):
+                    # the attackers won, so every defender fell: the village is empty as of now
+                    prev = self.data["scouted"].get(key) or {}
+                    self.data["scouted"][key] = {"time": int(time.time()), "def_troops": {}, "info": "after our strike",
+                                                 **({"good": prev["good"]} if prev.get("good") else {})}
+                    self.data["scout_fail"].pop(key, None)
+                    if self.hostiles and not self.dry_run:   # for the alliance's other bots too
+                        self.hostiles.note_scouted(key, {}, "after our strike", self.c.user)
                 continue
             if mine:
                 w = next((w for w in landed if w["wref"] == d.get("target")), None)
@@ -289,15 +320,26 @@ class Army:
                 self.hostiles.note_force(d["attacker_uid"], d["sent"])
             if scouted and d.get("target"):
                 key = str(d["target"])
-                self.data["scouted"][key] = {"time": int(time.time()), "def_troops": d["def_troops"],
-                                             "info": d.get("info", "")[:200]}
+                party = sum((d.get("sent") or {}).values())
+                prev = self.data["scouted"].get(key) or {}
+                rec = {"time": int(time.time()), "def_troops": d["def_troops"], "info": d.get("info", "")[:200]}
+                if d["def_troops"] is None:   # a lost party keeps what the last good report saw
+                    good = prev.get("good") or ({"time": prev["time"], "def_troops": prev["def_troops"]}
+                                                if prev.get("def_troops") is not None else None)
+                    if good:
+                        rec["good"] = good
+                    rec["lost_party"] = max(prev.get("lost_party", 0), party)
+                else:
+                    rec["good"] = {"time": rec["time"], "def_troops": d["def_troops"]}
+                self.data["scouted"][key] = rec
                 self.data["scouting"].pop(key, None)
                 if d["def_troops"] is None:   # no scout came back: the next party is bigger
                     self.data["scout_fail"][key] = self.data["scout_fail"].get(key, 0) + 1
                 else:
                     self.data["scout_fail"].pop(key, None)
                 if self.hostiles and not self.dry_run:   # the alliance's other bots need not scout it again
-                    fails = max(self.hostiles.note_scouted(key, d["def_troops"], d.get("info", "")[:200], self.c.user),
+                    fails = max(self.hostiles.note_scouted(key, d["def_troops"], d.get("info", "")[:200], self.c.user,
+                                                           party=party),
                                 self.data["scout_fail"].get(key, 0))
                     if fails == SCOUT_TRIES + 1:
                         self._note(f"{fails} scouting parties in a row did not come back ({topic}): "
@@ -337,6 +379,28 @@ class Army:
             fails = max(fails, sh.get("fails", 0))
         return seen, fails, max(self.data["scouting"].get(key, 0), sh.get("sent", 0))
 
+    def scout_need(self, key, shared, cfg, fails):
+        """(scouts the next party needs, the last good report or None) for a village (2026-12-17). Sized to the
+        scouts the last good report showed so that at most `scout_max_loss` die; `scout_first` for a village
+        never seen; after lost parties at least `scout_grow` times the biggest one lost. Until 17 Dec: 3, 9, 27
+        whatever the village held, and 611 scouts died in four days."""
+        own, sh = self.data["scouted"].get(key) or {}, shared.get(key) or {}
+        goods = [g for g in (own.get("good"), sh.get("good")) if g]
+        for r in (own, sh):   # records from before 17 Dec have no "good": a report that saw troops is one
+            if r.get("time") and r.get("def_troops") is not None:
+                goods.append({"time": r["time"], "def_troops": r["def_troops"]})
+        good = max(goods, key=lambda g: g["time"]) if goods else None
+        if good:
+            n = max(cfg["scout_min"], combat.scout_party(combat.scout_defence(good["def_troops"]),
+                                                         cfg["scout_max_loss"]))
+        else:
+            n = cfg["scout_first"]
+        if fails:
+            # records from before 17 Dec do not say how big the lost parties were: at most 40 then
+            lost = max(own.get("lost_party", 0), sh.get("lost_party", 0)) or OLD_PARTY_MAX
+            n = max(n, cfg["scout_grow"] * lost)
+        return n, good
+
     def strikes(self, villages, coords, plan, me, member_names, map_pop, war_champ=None, map_villages=None):
         """Answer attacks on the alliance from every village with attack troops at home, the strongest first.
         `map_pop`: wref -> population; `map_villages`: wref -> {"x", "y", "owner"} (both from the raid book's
@@ -346,6 +410,16 @@ class Army:
         if not cfg["enabled"]:
             return []
         now = time.time()
+        scout = combat.SCOUTS.get(self.tribe)
+
+        def home(v):
+            troops = v["state"]["troops"]
+            return {u: troops[u] for u in combat.offence_units(self.tribe) if troops.get(u, 0) > 0}
+        # the alliance's bots tell each other their armies: who keeps the scout corps, what they could strike
+        if not self.dry_run:
+            self.hostiles.note_army(me, sum(sum(combat.attack_power(home(v))) for v in villages),
+                                    sum(v["state"]["troops"].get(scout, 0) for v in villages) if scout else 0, now)
+        self.scout_corps = self.hostiles.scout_bot(now) == me
         hostile = self.hostiles.active(cfg["hostile_days"], now)
         level = {uid: self.hostiles.level(p, now) for uid, p in hostile.items()}
         self.threat = max(level.values(), default=0)
@@ -357,7 +431,8 @@ class Army:
             uid = enemy["uid"]
             p = hostile.get(uid) or {"name": enemy["name"], "villages": {}, "victims": {},
                                      "force": self.hostiles.forces().get(uid)}
-            hostile[uid] = {**p, "villages": {**enemy["villages"], **p["villages"]}}
+            # "from": the villages they attacked from, where their army goes home to (combat.army_force)
+            hostile[uid] = {**p, "villages": {**enemy["villages"], **p["villages"]}, "from": dict(p["villages"])}
             level[uid] = max(level.get(uid, 0), 1)
         if not hostile:
             return []
@@ -367,27 +442,25 @@ class Army:
         # strong for it is still put to the alliance as a joint strike
         bot_capped = len(self.hostiles.strikes_since(now - 86400, bot=me)) >= per_bot
         actions = []
-        scout = combat.SCOUTS.get(self.tribe)
         shared = self.hostiles.scouting()   # what the alliance's other bots have scouted, or have on the way
         player_pop = {}   # owner name -> population of their villages on the bot's map
         for w, mv in (map_villages or {}).items():
             if mv.get("owner"):
                 player_pop[mv["owner"]] = player_pop.get(mv["owner"], 0) + (map_pop.get(int(w)) or 0)
-
-        def home(v):
-            troops = v["state"]["troops"]
-            return {u: troops[u] for u in combat.offence_units(self.tribe) if troops.get(u, 0) > 0}
         held = self.ops.held(self.hostiles.alliance, me, now) if cfg.get("joint", True) else {}
+        most_scouts = max((v["state"]["troops"].get(scout, 0) for v in villages), default=0) if scout else 0
+        allied = max(self.hostiles.alliance_attack(now), sum(sum(combat.attack_power(home(v))) for v in villages))
         for v in sorted(villages, key=lambda v: -sum(combat.attack_power(home(v)))):
             c = coords.get(v["id"])
             st = v["state"]
             offence = home(v)
-            if not offence or not c or st["incoming"]["attacks"] or not rules.find_slot(st, "Rally Point"):
+            scouts_home = st["troops"].get(scout, 0) if scout else 0
+            if (not offence and not scouts_home) or not c or st["incoming"]["attacks"] \
+                    or not rules.find_slot(st, "Rally Point"):
                 continue
             if v["id"] in held:
                 offence = {}   # pledged to a joint strike: the army stays home for it; scouting goes on
             rams = st["troops"].get(combat.unit_id(self.tribe, 7), 0)
-            scouts_home = st["troops"].get(scout, 0) if scout else 0
             targets = []
             for uid, p in hostile.items():
                 known = {int(w): xy for w, xy in p["villages"].items()}   # the villages they attacked from
@@ -420,14 +493,35 @@ class Army:
                 # found too strong since the player's last attack: nothing to learn every six hours, and every
                 # party is an alarm on the player's phone with no report to explain it (Phoenixmod 2026-12-14)
                 strong = bool(seen) and seen.get("strong", 0) > (p.get("last") or 0)
+                # the day's strikes on this player are used up: a village with a report is looked at again
+                # after a day, not every six hours (2026-12-17: each party is an alarm, and no strike follows)
                 if not seen or now - seen["time"] > (scout_retry_s(fails) if lost
-                                                     else SCOUT_STRONG_S if strong
+                                                     else SCOUT_STRONG_S if strong or capped
                                                      else cfg["scout_max_age_h"] * 3600):
                     if now - on_way < SCOUT_WAIT_S:
                         continue  # scouts on the way
-                    # three times as many for every party that died and for every level of a repeat attacker
-                    n = min(scouts_home, cfg["scouts_per_run"] * 3 ** min(fails + lvl, 3))
-                    if n >= cfg["scouts_per_run"]:
+                    n, good = self.scout_need(key, shared, cfg, fails)
+                    # a fortress: its last good report (since the player last attacked) shows more than all the
+                    # alliance's bots could strike together: a report would change nothing, and every party is an
+                    # alarm on the player's phone or a loss
+                    if good and now - good["time"] < FORTRESS_MEMORY_S and good["time"] > (p.get("last") or 0):
+                        d_good = combat.defence_power(combat.expected_defenders(
+                            good["def_troops"], combat.army_force(p, wref)), 0.5)
+                        if d_good * cfg["margin"] > allied:
+                            self._note(f"{p['name']}'s village ({x}|{y}) is too strong for all our bots together "
+                                       f"(defence ~{int(d_good)}, the alliance's attack {int(allied)}): "
+                                       f"not scouted for {SCOUT_STRONG_S // 3600} hours")
+                            self.data["skip"][key] = now + SCOUT_STRONG_S
+                            continue
+                    if scouts_home < n:
+                        # one big party, not a small one that dies: wait for the scout corps (another bot's,
+                        # or this one's while it is trained); say so once a day, from the bot's best village
+                        if scouts_home == most_scouts and now - self.data["scout_short"].get(key, 0) > 86400:
+                            self.data["scout_short"][key] = now
+                            self._note(f"scouting {p['name']}'s village ({x}|{y}) needs {n} scouts "
+                                       f"(this bot has {scouts_home} in one village): not sent")
+                        continue
+                    if n:
                         sent = self._send(v, x, y, 3, {combat.slot_of(scout): n},
                                           f"scout {p['name']}'s village ({x}|{y})", spy=1)
                         actions += sent
@@ -442,9 +536,16 @@ class Army:
                     continue   # nothing known yet; the next scouting party goes after scout_retry_s()
                 if not offence:
                     continue   # the army has left this round; the other villages are still scouted
+                # another bot of the alliance struck this village lately: the next strike is hours away, not the
+                # same quarter of an hour, and no joint strike is planned on the report from before it
+                # (2026-12-17: four bots struck one empty village within 15 minutes)
+                gap = STRIKE_RETRY_S // 2 if lvl else STRIKE_RETRY_S
+                if any(str(s.get("target")) == key for s in self.hostiles.strikes_since(now - gap, uid=uid)):
+                    continue
                 inf, cav = combat.attack_power(offence)
-                # the army that hit us stands in that village too, even when the scouts found it out raiding
-                expect = combat.expected_defenders(seen["def_troops"], p.get("force"))
+                # the army that hit us stands in the village it came from, even when the scouts found it out
+                # raiding; not in the player's other villages (2026-12-17)
+                expect = combat.expected_defenders(seen["def_troops"], combat.army_force(p, wref))
                 need = cfg["margin"] * combat.defence_power(expect, inf / max(inf + cav, 1))
                 theirs = 0
                 if p.get("force"):
