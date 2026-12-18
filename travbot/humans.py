@@ -23,7 +23,10 @@ starter    (2026-12-15) a new player still under beginner's protection gets a sm
            lets these shipments past its push limit (GameEngine/Market.php, exceedsPushLimit). One note, with the
            first shipment.
 defence    villages of human members with an attack coming in become reinforcement targets (Bot.reinforce),
-           with a template note to the member when troops are sent.
+           with a template note to the member when troops are sent: ONE note for all the alliance's bots
+           (2026-12-18; Kat of the Dead had 13 in 12 hours, one per bot per attack). Each bot that sends troops
+           adds them to a shared note (help_letters.json next to the state folders); HELP_LETTER_GATHER_S after
+           the first, or sooner when the attack lands first, one of the bots that sent troops writes it.
 
 Letters are templates (diplomacy.template_letter); the bot never reads its inbox - real questions are answered by
 hand (mail/mailbot.py).
@@ -53,6 +56,10 @@ NEVER_PLAYED_S = 600            # ... who did more than sign up (same rule as th
 STARTER_NEXT_BOT_S = 3600       # each bot further away waits this much longer before it gives instead
 STARTER_RETRY_S = 2 * 3600      # a shipment the game refused is tried again after this, not every round
 STARTER_MAX_TOTAL = 6000        # the game's ceiling for a shipment past the push limit (Market::TZ_STARTER_GIFT_MAX)
+HELP_LETTER_GATHER_S = 12 * 60    # the bots' reinforcements are gathered this long into one letter ...
+HELP_LETTER_EARLY_S = 5 * 60      # ... unless the attack lands within this much: then it goes at once
+HELP_LETTER_GROUP_S = 3 * 3600    # help for the same village within this time answers one attack: one letter
+HELP_LETTER_KEEP_S = 2 * 86400
 RES = ("wood", "clay", "iron", "crop")
 _LOCK = threading.Lock()        # the bots run as threads of one process and share the ledger
 
@@ -73,6 +80,7 @@ def _save(path, data):
 class HumanAllies:
     def __init__(self, state_dir):
         self.ledger_path = state_dir.parent / "human_gifts.json"
+        self.letters_path = state_dir.parent / "help_letters.json"   # the shared "help is on the way" notes
         self.ally = None
         self._looked_after = None   # names last logged (so the log says when the focus changes)
         self._full = set()          # members whose storage was full last round (logged once, not every round)
@@ -114,14 +122,58 @@ class HumanAllies:
             t["arrives"] = min(t["arrives"], a["arrives"])
         return list(out.values())
 
-    def note_reinforcement(self, client, target, what, me, dry_run, troops=0):
-        """Tell the member help is coming (once per reinforcement; Bot.reinforce has its own cooldown).
-        `troops` = how many were sent; below SMALL_FORCE the letter says "not many"."""
+    def note_reinforcement(self, client, target, what, me, dry_run, troops=0, now=None):
+        """Add this bot's reinforcement to the alliance's letter to the member (send_help_letters writes it).
+        `troops` = how many were sent; a letter for one bot's help below SMALL_FORCE says "not many"."""
         if dry_run or not target.get("human"):
             return
-        subject, text = template_letter("reinforce", {"me": me, "to": target["human"], "village": target["village"],
-                                                      "what": what, "small": troops < SMALL_FORCE})
-        client.send_message(target["human"], subject, text)
+        now = now or time.time()
+        key = f"{target['human']}|{target['village']}"
+        with _LOCK:
+            data = _load(self.letters_path, {"letters": []})
+            data["letters"] = [l for l in data["letters"] if now - l["created"] < HELP_LETTER_KEEP_S]
+            cur = next((l for l in reversed(data["letters"])
+                        if l["key"] == key and now - l["created"] < HELP_LETTER_GROUP_S), None)
+            if cur is None:
+                cur = {"key": key, "human": target["human"], "village": target["village"], "created": now,
+                       "arrives": target.get("arrives") or 0, "parts": {}, "sent": None}
+                data["letters"].append(cur)
+            # help that comes after the letter went is not written about again
+            cur.setdefault("parts" if cur["sent"] is None else "late", {})[me] = {"what": what, "troops": troops}
+            _save(self.letters_path, data)
+        self.send_help_letters(client, me, dry_run, now)
+
+    def send_help_letters(self, client, me, dry_run=False, now=None):
+        """Write the alliance's notes that are due and that this bot has troops in (every round, and right after
+        it sends troops). Returns the members written to."""
+        if dry_run:
+            return []
+        now = now or time.time()
+        with _LOCK:
+            data = _load(self.letters_path, {"letters": []})
+            due = [l for l in data["letters"] if l["sent"] is None and me in l["parts"]
+                   and (now - l["created"] >= HELP_LETTER_GATHER_S
+                        or (l["arrives"] and l["arrives"] - now <= HELP_LETTER_EARLY_S))]
+            for l in due:   # claimed before writing, so another bot's thread does not write it too
+                l.update(sent=now, sent_by=me)
+            if due:
+                _save(self.letters_path, data)
+        done = []
+        for l in due:
+            subject, text = template_letter("reinforce", {"me": me, "to": l["human"], "village": l["village"],
+                                                          "parts": l["parts"], "small_force": SMALL_FORCE})
+            try:
+                client.send_message(l["human"], subject, text)
+                done.append(l["human"])
+            except Exception as e:   # the next round tries again
+                log.warning("could not write to %s: %s", l["human"], e)
+                with _LOCK:
+                    data = _load(self.letters_path, {"letters": []})
+                    for x in data["letters"]:
+                        if x["key"] == l["key"] and x["created"] == l["created"]:
+                            x["sent"] = None
+                    _save(self.letters_path, data)
+        return done
 
     # --- gifts ------------------------------------------------------------------
 

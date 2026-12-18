@@ -10,9 +10,19 @@ really do (gifts, defence) keep it from promising more. When the model is unreac
 letter waits for the next round.
 
 Enabled with TRAVBOT_MAIL_AI=1 (and TRAVBOT_OLLAMA_URL / TRAVBOT_ADVISOR_MODELS for the model).
+
+2026-12-18, after reading what the bots wrote to Tut54 and Caesar2k1:
+- a letter that only says thanks (or ok, got it) gets no answer (bare_ack). Tut54 wrote "thanks" twice and got
+  the same paragraph back twice, 30 minutes apart; a person lets a thank-you be.
+- the model is told where the writer's villages are and how far the bot's nearest village is (_where). It wrote
+  "My villages stand close to yours" to a player 30 squares away.
+- a reply too much like one the bot already sent that player is written again once, and dropped if it still is
+  (_unrepeated, REPEAT_SIMILAR).
 """
+import difflib
 import json
 import logging
+import math
 import pathlib
 import random
 import re
@@ -35,8 +45,38 @@ SYSTEM_SENDERS = {"", "multihunter", "support", "taskmaster", "nature", "natars"
 TRIBES = {1: "Romans", 2: "Teutons", 3: "Gauls", 6: "Egyptians", 7: "Huns", 8: "Spartans", 9: "Vikings"}
 RES = ["wood", "clay", "iron", "crop"]
 REPLY_SCHEMA = {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}
+ACK_WORDS = frozenset("""thanks thank thankyou thx ty tyvm tnx thanx you u very much so a lot lots again ok okay k kk
+    cool great nice perfect awesome got it appreciate appreciated cheers for the your this that support help gift gifts
+    resources supplies man mate friend bro all""".split())
+ACK_CORE = frozenset("""thanks thank thankyou thx ty tyvm tnx thanx ok okay k kk cool great nice perfect awesome
+    got appreciate appreciated cheers""".split())   # ... and one of these must be there ("help" alone is a request)
+ACK_MAX_CHARS = 60          # a longer letter says something, even when every word is polite
+NEAR_SQUARES = 10           # the model may call a village near only under this many squares
+REPEAT_SIMILAR = 0.8        # a reply this much like an earlier one to the same player is a repeat
+REPEAT_KEEP = 5             # replies remembered per player
 
 _lock = threading.Lock()   # replied.json is shared by all bot threads
+
+
+def own_words(body):
+    """The writer's own words: the game puts the letter they answer below a line of underscores."""
+    return re.split(r"_{5,}", body or "", maxsplit=1)[0].strip()
+
+
+def bare_ack(body):
+    """True when a letter says nothing but thanks, ok or got it: it needs no answer."""
+    own = own_words(body)
+    if not own or len(own) > ACK_MAX_CHARS:
+        return False
+    words = re.findall(r"[a-z]+", own.lower())
+    if not words:
+        return len(own) <= 10   # an emoji or a "!" alone
+    return all(w in ACK_WORDS for w in words) and any(w in ACK_CORE for w in words)
+
+
+def similar(a, b):
+    norm = lambda t: " ".join(re.findall(r"[a-z0-9]+", (t or "").lower()))
+    return difflib.SequenceMatcher(None, norm(a), norm(b)).ratio()
 
 
 class Mailer:
@@ -51,6 +91,7 @@ class Mailer:
         self.record = self.state_dir.parent / "mail" / "replied.json"
         self.last = 0.0
         self.requests = None   # travbot.letters.Requests: letters from members become actions (set by main)
+        self.ally_feed = None  # () -> the game's alliance feed (HumanAllies.ally), for where members live (set by main)
 
     # --- record (same format as mail/mailbot.py, plus "seen" first-sighting times) --------------
 
@@ -150,7 +191,55 @@ class Mailer:
                 + nl + f"The village that would benefit most from help is your youngest: {name} ({x}|{y}), lowest on {low}. "
                   "If a player offers resources, that is where they should send them." + nl)
 
-    def _write(self, task, done=None):
+    def _own_villages(self):
+        try:
+            st = json.loads((self.state_dir / "status.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        return [(v.get("name"), *(v.get("coords") or [None, None])[:2]) for v in st.get("villages") or []
+                if (v.get("coords") or [None])[0] is not None]
+
+    def _where(self, who):
+        """Where `who` lives and how far that is from this bot, in words for the model; '' for nobody."""
+        if not who:
+            return ""
+        feed = None
+        try:
+            feed = self.ally_feed() if self.ally_feed else None
+        except Exception:   # the feed is a nicety: a letter goes without it
+            feed = None
+        theirs = next((m.get("villages") or [] for m in (feed or {}).get("members") or [] if m.get("name") == who), [])
+        mine = self._own_villages()
+        if not theirs or not mine:
+            return (f"You do not know where {who}'s villages are: do not say whether you are near them or far "
+                    f"from them. ")
+        best = min(((math.hypot(v["x"] - x, v["y"] - y), v, (n, x, y)) for v in theirs for n, x, y in mine),
+                   key=lambda t: t[0])
+        d, v, (n, x, y) = best
+        return (f"{who}'s villages: " + ", ".join(f"{t['name']} ({t['x']}|{t['y']})" for t in theirs) + ". "
+                f"Your nearest village to them is {n} ({x}|{y}), {d:.0f} squares from {v['name']}. Call it near "
+                f"only if that is under {NEAR_SQUARES} squares; when distance matters, give the number of squares. ")
+
+    def _unrepeated(self, who, text, again):
+        """`text`, unless it is too much like a reply this bot already sent `who`: then `again()` writes it once
+        more, and if that is a repeat too, None (send nothing)."""
+        before = self._load().get("recent", {}).get(self.me, {}).get(who, [])
+        for attempt in (text, None):
+            if attempt is None:
+                attempt = again(before[-1] if before else "")
+            if attempt and all(similar(attempt, b) < REPEAT_SIMILAR for b in before):
+                return attempt
+        log.info("mail: the reply to %s repeated an earlier one: not sent", who)
+        return None
+
+    def _remember(self, who, text):
+        def fn(st):
+            lst = st.setdefault("recent", {}).setdefault(self.me, {}).setdefault(who, [])
+            lst.append(text)
+            del lst[:-REPEAT_KEEP]
+        self._update(fn)
+
+    def _write(self, task, done=None, about=None):
         ally = self._alliance()
         who = (f"You are {self.me}, a ruler of the {TRIBES.get(self.tribe, 'a tribe')} in Empires of Rome, a Roman-era "
                f"strategy game" + (f", and a leader in the alliance {ally}" if ally else "") + ". ")
@@ -169,7 +258,8 @@ class Mailer:
         for model in self.models:
             try:
                 content = llm.chat(self.ollama, model,
-                                   [{"role": "system", "content": who + facts + self._facts() + style},
+                                   [{"role": "system", "content": who + facts + self._facts() + self._where(about)
+                                     + style},
                                     {"role": "user", "content": task}],
                                    REPLY_SCHEMA, timeout=420, keep_alive="10m", temperature=0.7, num_ctx=2048,
                                    num_predict=600)
@@ -237,6 +327,10 @@ class Mailer:
             if not self._due(f"m{m['id']}", now):
                 continue
             body = self._read(m["id"])
+            if bare_ack(body):
+                self._update(lambda s: s.setdefault(self.me, []).append(m["id"]))
+                log.info("mail: %s only said thanks (%r): no answer needed", m["sender"], own_words(body)[:40])
+                continue
             acts = None
             if self.requests is not None:
                 acted = self._load().get("acted", {}).get(self.me, {})
@@ -248,13 +342,21 @@ class Mailer:
                     acts = self.requests.handle(m["sender"], reqs)
                     self._update(lambda s, d=acts: s.setdefault("acted", {}).setdefault(self.me, {}).__setitem__(
                         str(m["id"]), d))
-            text = self._write(f'{m["sender"]} wrote you a letter with the subject "{m["subject"]}":\n---\n{body}\n---\n'
-                               f"Write your reply to {m['sender']}.", acts)
+            task = (f'{m["sender"]} wrote you a letter with the subject "{m["subject"]}":\n---\n{body}\n---\n'
+                    f"Write your reply to {m['sender']}.")
+            text = self._write(task, acts, m["sender"])
             if not text:
                 return   # model unavailable: try again next round
+            text = self._unrepeated(m["sender"], text, lambda last: self._write(
+                task + f"\nYou already wrote them this, so do not repeat it; answer what is new in their letter, "
+                       f"briefly:\n---\n{last}\n---", acts, m["sender"]))
+            if not text:
+                self._update(lambda s: s.setdefault(self.me, []).append(m["id"]))
+                continue
             subj = m["subject"] if m["subject"].lower().startswith("re:") else ("Re: " + m["subject"])[:35]
             self.c.send_message(m["sender"], subj, text)
             self._update(lambda s: s.setdefault(self.me, []).append(m["id"]))
+            self._remember(m["sender"], text)
             log.info("mail: answered %s (%s)", m["sender"], m["subject"])
             sent += 1
 
@@ -275,10 +377,11 @@ class Mailer:
                 continue
             got = ", ".join(f"{n} {k}" for k, n in r["amounts"].items() if n)
             text = self._write(f"{r['sender']} just sent you resources as a gift ({got}). Write {r['sender']} a short "
-                               f"thank-you letter.")
+                               f"thank-you letter.", about=r["sender"])
             if not text:
                 return
             self.c.send_message(r["sender"], "Thanks for the resources", text)
+            self._remember(r["sender"], text)
             self._update(lambda s: s.setdefault("thanked", {}).setdefault(self.me, []).append(rid))
             log.info("mail: thanked %s for %s", r["sender"], got)
             return   # one thank-you per round is plenty

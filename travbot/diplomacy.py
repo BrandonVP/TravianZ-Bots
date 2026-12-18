@@ -326,7 +326,22 @@ def template_letter(kind, ctx):
                 f"{ctx['village']} with {ctx['what']}. While your beginner's protection lasts, more will follow "
                 f"now and then - use it well, and grow strong."
                 + ("" if ctx.get("member") else " You owe us nothing for it.") + f"\n\n{ctx['me']}")
+    if kind == "reinforce" and len(ctx.get("parts") or {}) > 1:
+        # one letter for the whole alliance's help against one attack (humans.send_help_letters, 2026-12-18:
+        # Kat of the Dead got 13 letters in 12 hours, one from every bot that sent troops)
+        me, parts = ctx["me"], ctx["parts"]
+        order = [me] + sorted(b for b in parts if b != me) if me in parts else sorted(parts)
+        said = "; ".join(f"I have sent {parts[b]['what']}" if b == me else f"{b} sends {parts[b]['what']}"
+                         for b in order)
+        total = sum(p.get("troops", 0) for p in parts.values())
+        return (f"Help is on the way to {ctx['village']}",
+                f"Greetings {ctx['to']},\n\nOur scouts saw an enemy marching on {ctx['village']}, and the alliance "
+                f"is coming to stand with you: {said}" + (f" - {total:,} troops in all" if total else "")
+                + ". Hold the walls, you will not face them alone.\n\n" + me)
     if kind == "reinforce":
+        if ctx.get("parts"):   # this bot's troops alone
+            p = next(iter(ctx["parts"].values()))
+            ctx = dict(ctx, what=p["what"], small=p.get("troops", 0) < ctx.get("small_force", 100))
         return (f"Help is on the way to {ctx['village']}",
                 f"Greetings {ctx['to']},\n\nOur scouts saw an enemy marching on {ctx['village']}. "
                 f"I have sent {ctx['what']} to stand with you - "

@@ -1300,6 +1300,8 @@ class Bot:
                 all_actions += self.humans.gifts(self.client, seen, plan, self.client.user, self.coords, self.dry_run)
                 all_actions += self.humans.starter_gifts(self.client, seen, plan, self.client.user, self.coords,
                                                          self.dry_run)
+            # the alliance's "help is on the way" letter, once every bot that sends troops has had its round
+            self.humans.send_help_letters(self.client, self.client.user, self.dry_run)
         except (requests.RequestException, GameError, ValueError, KeyError, TypeError) as e:
             log.warning("help for human members failed: %s", e)
         try:  # reports: what attackers sent, what our scouts saw
@@ -1462,6 +1464,7 @@ def run_bot(state_dir, args, ready):
         mailer = Mailer(client, account["user"], tribe, state_dir, ollama_url,
                         [m.strip() for m in mail_models.split(",") if m.strip()], all_bots)
         mailer.requests = Requests(bot, ollama_url, [m.strip() for m in mail_models.split(",") if m.strip()])
+        mailer.ally_feed = lambda: bot.humans.ally   # where members live, for the replies
         bot.asks = Asks(bot, ollama_url, [m.strip() for m in mail_models.split(",") if m.strip()])
         bot.care = Care(bot, ollama_url, [m.strip() for m in mail_models.split(",") if m.strip()])
     elif not args.dry_run:
