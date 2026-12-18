@@ -54,7 +54,7 @@ import logging
 import math
 import time
 
-from . import combat, rules, strategist, units
+from . import combat, ops, rules, strategist, units
 from .ops import Ops
 from .unitstats import STATS
 
@@ -314,7 +314,9 @@ class Army:
                     if not self.dry_run:
                         self.ops.note_wave(w["op"], self.c.user, result={
                             "sent": sum(d["sent"].values()), "dead": sum(d["dead"].values()),
-                            "defenders": d.get("defenders"), "def_dead": d.get("def_dead")})
+                            "defenders": d.get("defenders"), "def_dead": d.get("def_dead"),
+                            # by unit, reinforcements included: what really stood there (ops.help_in)
+                            "def_troops": d.get("def_troops")})
                 continue
             if attacked and d.get("attacker_uid"):
                 self.hostiles.note_force(d["attacker_uid"], d["sent"])
@@ -546,7 +548,10 @@ class Army:
                 # the army that hit us stands in the village it came from, even when the scouts found it out
                 # raiding; not in the player's other villages (2026-12-17)
                 expect = combat.expected_defenders(seen["def_troops"], combat.army_force(p, wref))
-                need = cfg["margin"] * combat.defence_power(expect, inf / max(inf + cav, 1))
+                # and part of the help this player's alliance sent when we struck lately (ops.help_seen;
+                # 2026-12-18: help that came within 20 minutes killed a whole wave at Phoenixmod's capital)
+                helped = ops.help_expected(self.ops.help_for(self.hostiles.alliance, uid, now), ops.HELP_FULL_S)
+                need = cfg["margin"] * (combat.defence_power(expect, inf / max(inf + cav, 1)) + helped)
                 theirs = 0
                 if p.get("force"):
                     theirs = sum(combat.attack_power({int(u): n for u, n in p["force"].items()}))
@@ -555,14 +560,16 @@ class Army:
                 force = combat.size_force(offence, max(need, floor, min(cfg["size_factor"] * theirs, inf + cav)))
                 if force is None:
                     self._note(f"{p['name']}'s village ({x}|{y}) is too strong to strike now "
-                               f"(defence ~{int(need / cfg['margin'])}, our attack {inf + cav})")
+                               f"(defence ~{int(need / cfg['margin'])}"
+                               + (f", {int(helped)} of it help they got lately" if helped else "")
+                               + f", our attack {inf + cav})")
                     self.data["skip"][key] = now + STRIKE_RETRY_S
                     if not self.dry_run and not seen.get("strong"):
                         if key in self.data["scouted"]:
                             self.data["scouted"][key]["strong"] = now
                         self.hostiles.note_too_strong(key, now)
                     # too strong for one bot: the alliance's bots gather for a joint strike (travbot/ops.py)
-                    if cfg.get("joint", True) and expect and not self.dry_run \
+                    if cfg.get("joint", True) and (expect or helped) and not self.dry_run \
                             and self.ops.propose(self.hostiles.alliance, uid, p["name"], wref, x, y, expect, me, now):
                         self._note(f"proposed a joint strike on {p['name']}'s village ({x}|{y})")
                     continue
@@ -714,7 +721,10 @@ class Army:
                     self._note(f"joint strike on {op['name']}'s village ({op['x']}|{op['y']}) goes: "
                                f"{len(op['waves'])} waves from {', '.join(w['bot'] for w in op['waves'])}, landing "
                                f"{time.strftime('%H:%M:%S', time.localtime(op['land']))}; expected loss "
-                               f"{r['our_loss']:,} against {r['their_loss']:,}")
+                               f"{r['our_loss']:,} against {r['their_loss']:,}"
+                               + (" - a gamble: it wins only if no help comes" if op.get("risk")
+                                  else f" (counting {op['last_try']['help']:,} defence of help)"
+                                  if op.get("last_try", {}).get("help") else ""))
             if op["state"] == "go" and op["id"] not in self.data["ops"]:
                 self.data["ops"].append(op["id"])
                 self.data["ops"] = self.data["ops"][-50:]

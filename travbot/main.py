@@ -166,6 +166,8 @@ class Bot:
         self.care = None           # letters to the members the bots look after (travbot/care.py; set in run_bot)
         self.bonuses = None        # capital's production bonuses {"left": {kind: s}, "ids": {...}}, re-read each round
         self.npc_last = {}         # village id -> time of its last NPC trade
+        self.busy_at = {}          # village id -> length of its build queue when the game last said the workers
+                                   # are busy (the limit depends on tribe, Patronage and master-builder orders)
         self.stances = {}          # wref -> guard.decide() result for the alliance's attacked bot villages
         self.stepped_aside = {}    # own village id -> arrival of the last wave it stepped aside for
 
@@ -436,6 +438,10 @@ class Bot:
             return False
         if gold["amount"] - rules.NPC_PRICE < self._gold_keep(state, plan, capital):
             return False
+        # the builders are busy: the build page says only "not enough resources" while the stock is short, so
+        # the trade went through and the order was then refused (2026-12-18: 13 trades in two days, 250 gold each)
+        if len(state.get("queue") or []) >= self.busy_at.get(vid, 10 ** 6):
+            return False
         cands = ([first] if first else []) or rules.field_candidates(state, plan) \
             or rules.building_candidates(state, plan)
         if not cands:
@@ -471,7 +477,13 @@ class Bot:
         else:
             log.warning("[%s] after the NPC trade %s is still not affordable: %s", self.vname, cands[0]["name"],
                         info.get("status"))
+            self._note_busy(vid, state, info)
         return True
+
+    def _note_busy(self, vid, state, info):
+        """Remember the queue length at which the game said the workers are busy (see _npc)."""
+        if vid is not None and "workers" in (info.get("status") or "").lower():
+            self.busy_at[vid] = len(state.get("queue") or [])
 
     def _spend_gold(self, vid, state, plan, actions, capital=False):
         """Finish good-value running jobs with spare village gold. Returns True if something was finished."""
@@ -1084,10 +1096,14 @@ class Bot:
                             continue
                         self._act(cand, info["href"], actions, label)
                         placed = True
+                        # an order went in at this length: the limit is higher than remembered
+                        if len(state.get("queue") or []) >= self.busy_at.get(vid, 10 ** 6):
+                            self.busy_at[vid] = len(state.get("queue") or []) + 1
                         break
                     if info.get("cost"):
                         waits.append(rules.seconds_until_affordable(info["cost"], rules.stock(state)))
                     if "workers" in (info.get("status") or "").lower():
+                        self._note_busy(vid, state, info)
                         break  # this queue is full; cheaper candidates won't help
                 if not placed or self.dry_run:
                     break

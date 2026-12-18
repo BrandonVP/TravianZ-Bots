@@ -629,7 +629,10 @@ def _report_rows(table):
         th = tr.find("th")
         if th is None:
             continue
-        cells = [td.get_text(strip=True) for td in tr.find_all("td")]
+        # the row's own cells only: the game's report (Templates/Notice/1.tpl) does not close the Troops row
+        # before the Casualties row, so html.parser nests one in the other and a deep search counted every
+        # defender twice when all of them fell (2026-12-18: 1,625 defenders read as 3,250)
+        cells = [td.get_text(strip=True) for td in tr.find_all("td", recursive=False)]
         rows[th.get_text(strip=True).lower()] = cells
     def row(*names):
         for n in names:

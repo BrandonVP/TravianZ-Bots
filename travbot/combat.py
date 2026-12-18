@@ -157,13 +157,15 @@ def army_force(player, wref):
     return player["force"] if str(wref) in (home or {}) else None
 
 
-def battle(att, dfn, wall=0):
-    """Estimate of attackers `att` against defenders `dfn` ({uid: n} each)."""
+def battle(att, dfn, wall=0, extra=0.0):
+    """Estimate of attackers `att` against defenders `dfn` ({uid: n} each), plus `extra` defence points of help
+    whose units are not known (travbot/ops.py, help_seen)."""
     inf, cav = attack_power(att)
     a = inf + cav
     if a <= 0:
-        return {"attack": 0, "defence": defence_power(dfn, 0.5, wall), "win": False, "att_loss": 1.0, "def_loss": 0.0}
-    d = defence_power(dfn, inf / a, wall)
+        return {"attack": 0, "defence": defence_power(dfn, 0.5, wall) + extra, "win": False, "att_loss": 1.0,
+                "def_loss": 0.0}
+    d = defence_power(dfn, inf / a, wall) + extra
     win = a > d
     return {"attack": a, "defence": d, "win": win,
             "att_loss": min(1.0, (d / a) ** 1.5) if win else 1.0,

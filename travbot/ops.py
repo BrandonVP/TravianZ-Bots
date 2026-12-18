@@ -26,8 +26,19 @@ other bots pledge to it as usual, but only the bot that was asked can let it go 
 it off: the calculator has to pass it first, and then that bot's own judgment. It may carry "land_at", the
 landing time the member asked for (kept when the armies can make it), and "etruscan": then the last wave
 brings its catapults. Every wave notes whether it left and what its report said (note_wave).
+
+Help the defender gets (2026-12-18). The scouts see a village as it stands; the strike lands up to an hour or
+two later. On 18 Dec AILucius sent 603 troops at Phoenixmod's capital, which the scouts had found lightly held;
+within 20 minutes AISulla and AIAlaric of his alliance sent defenders there, and all 603 died for about 200 kills.
+So each landed operation leaves a lesson: how much more defence stood there than expected (help_in). The
+calculator counts HELP_SHARE of the help a player got lately (help_seen), less for a short march, which leaves
+the defenders less time to react. It is not a guarantee, and it is not meant to be one (Brandon: "If they only
+ever attack when there is a 100% guarantee of success then it could be more of a stalemate"): help may not come,
+or not in time. So when the waves would win without the help but not with it, the operation rolls once:
+GAMBLE_CHANCE of them go anyway ("risk": True), the rest keep gathering for more waves.
 """
 import json
+import random
 import threading
 import time
 
@@ -46,6 +57,11 @@ MAX_LOSS_RATIO = 1.5       # go only if the alliance loses at most this much per
 SMALL_LOSS_SHARE = 0.03    # ... or next to nothing: an empty village has nothing to lose, and is still worth a strike
 MAX_WAVES = 8
 KEEP_S = 3 * 86400         # finished operations are kept this long (the cooldown and the status page read them)
+HELP_MEMORY_S = KEEP_S     # the help a player got in operations that landed this recently is remembered
+HELP_SHARE = 0.5           # the calculator counts this share of it: help may not come, or not in time
+HELP_FULL_S = 30 * 60      # a march at least this long gives the defenders time to send all of it; shorter, less
+GAMBLE_CHANCE = 0.35       # operations that win only if no help comes and go anyway
+HELP_RES_PER_DEF = 7       # resources per defence point of help whose units are unknown (a Phalanx: 315 / ~45)
 
 
 def value(troops):
@@ -58,17 +74,17 @@ def value(troops):
     return total
 
 
-def simulate(waves, defenders, margin=1.0, wall=0):
-    """Play `waves` ([{unit id: n}], in landing order) against `defenders` ({unit id: n}), whose defence is
-    taken `margin` times as strong as the stats say (walls and upgrades are not known).
-    Returns {"won": the defenders are dead, "used": waves needed, "our_loss", "their_loss"} (losses in
-    resources; their loss is counted on the real numbers, not the margin)."""
+def simulate(waves, defenders, margin=1.0, wall=0, extra=0.0):
+    """Play `waves` ([{unit id: n}], in landing order) against `defenders` ({unit id: n}) and `extra` defence
+    points of expected help, whose defence is taken `margin` times as strong as the stats say (walls and upgrades
+    are not known). Returns {"won": the defenders are dead, "used": waves needed, "our_loss", "their_loss"}
+    (losses in resources; their loss is counted on the real numbers, not the margin)."""
     alive = 1.0                       # share of the defenders still standing
-    worth = value(defenders)
+    worth = value(defenders) + extra * HELP_RES_PER_DEF
     our = 0.0
     for i, wave in enumerate(waves):
         dfn = {int(u): n * alive * margin for u, n in defenders.items()}
-        b = combat.battle({int(u): n for u, n in wave.items()}, dfn, wall)
+        b = combat.battle({int(u): n for u, n in wave.items()}, dfn, wall, extra * alive * margin)
         if b["win"]:
             our += value(wave) * b["att_loss"]
             return {"won": True, "used": i + 1, "our_loss": int(our), "their_loss": int(worth)}
@@ -77,7 +93,7 @@ def simulate(waves, defenders, margin=1.0, wall=0):
     return {"won": False, "used": len(waves), "our_loss": int(our), "their_loss": int(worth * (1 - alive))}
 
 
-def best_order(pledges, defenders, margin=1.0):
+def best_order(pledges, defenders, margin=1.0, extra=0.0):
     """The landing order of `pledges` ([{"bot", "force", ...}]) that kills the defenders at the lowest cost:
     weakest first (the strongest army survives) or strongest first. Returns (ordered pledges that are needed,
     simulate() result) or (None, result of the better failed try)."""
@@ -86,7 +102,7 @@ def best_order(pledges, defenders, margin=1.0):
     ranked = sorted(pledges, key=lambda p: (-attack(p), p["bot"]))[:MAX_WAVES]
     best = None
     for order in (list(reversed(ranked)), ranked):
-        res = simulate([p["force"] for p in order], defenders, margin)
+        res = simulate([p["force"] for p in order], defenders, margin, extra=extra)
         if res["won"]:
             cand = (order[:res["used"]], res)
             if best is None or not best[1]["won"] or res["our_loss"] < best[1]["our_loss"]:
@@ -105,11 +121,50 @@ def acceptable(order, res):
     return res["our_loss"] <= SMALL_LOSS_SHARE * sum(value(p["force"]) for p in order)
 
 
-def _weigh(op, margin, now):
-    """(pledges that still count, the order to send them in or None, simulate() result)."""
+def help_in(op):
+    """Defence points that stood in the operation's village beyond what it expected, from the report of its
+    first wave to land; None when no report tells. A wave that died to the last man saw nothing, but the defence
+    was at least its attack."""
+    waves = [w for w in op.get("waves", []) if w.get("result")]
+    if not waves:
+        return None
+    w = min(waves, key=lambda w: w["land"])
+    r = w["result"]
+    inf, cav = combat.attack_power({int(u): n for u, n in w["force"].items()})
+    share = inf / max(inf + cav, 1)
+    expected = combat.defence_power({int(u): n for u, n in op["defenders"].items()}, share)
+    if r.get("def_troops") is not None:
+        actual = combat.defence_power({int(u): n for u, n in r["def_troops"].items()}, share)
+        return max(0.0, actual - expected)
+    if r.get("sent") and (r.get("dead") or 0) >= r["sent"]:
+        return max(0.0, inf + cav - expected)
+    return None
+
+
+def help_seen(data, alliance, uid, now):
+    """The help (defence points) player `uid` got, on average, in the alliance's operations that landed lately;
+    0 when none tells. An operation that met no help counts too: it lowers the average."""
+    seen = []
+    for op in data["ops"]:
+        if op["alliance"] == str(alliance) and op.get("uid") == uid and op["state"] == "done" \
+                and now - op.get("land", 0) <= HELP_MEMORY_S:
+            h = help_in(op)
+            if h is not None:
+                seen.append(h)
+    return sum(seen) / len(seen) if seen else 0.0
+
+
+def help_expected(help, travel):
+    """The help the calculator counts for a march of `travel` seconds."""
+    return HELP_SHARE * help * min(1.0, max(0, travel) / HELP_FULL_S)
+
+
+def _weigh(op, margin, now, help=0.0):
+    """(pledges that still count, the order to send them in or None, simulate() result, help counted)."""
     fresh = [p for p in op["pledges"].values() if now - p["time"] <= PLEDGE_MAX_AGE_S and p.get("travel")]
-    order, res = best_order(fresh, op["defenders"], margin)
-    return fresh, order, res
+    extra = help_expected(help, max((p["travel"] for p in fresh), default=0))
+    order, res = best_order(fresh, op["defenders"], margin, extra)
+    return fresh, order, res, extra
 
 
 class Ops:
@@ -217,6 +272,10 @@ class Ops:
     def get(self, op_id):
         return next((op for op in self._load()["ops"] if op["id"] == op_id), None)
 
+    def help_for(self, alliance, uid, now=None):
+        """help_seen() for this player: what a bot's own strike should expect on top of the scouts' count."""
+        return help_seen(self._load(), alliance, uid, now or time.time())
+
     def evaluate(self, op_id, margin, now=None):
         """What decide() would say now, without letting the operation go: (operation, the waves pass the
         calculator, simulate() result, [bots whose waves are needed])."""
@@ -226,15 +285,17 @@ class Ops:
             op = next((o for o in data["ops"] if o["id"] == op_id), None)
             if op is None or op["state"] != "gathering":
                 return op, False, None, []
-            fresh, order, res = _weigh(op, margin, now)
-            op["last_try"] = {"time": now, "pledges": len(fresh), **res}
+            fresh, order, res, extra = _weigh(op, margin, now, help_seen(data, op["alliance"], op.get("uid"), now))
+            op["last_try"] = {"time": now, "pledges": len(fresh), **res, "help": int(extra)}
             self._save(data)
             return op, acceptable(order, res), res, [p["bot"] for p in order or []]
 
-    def decide(self, op_id, margin, now=None, approved=False):
-        """Once the gathering time is over: go if the pledged waves kill the defenders at an acceptable price.
-        Returns the operation (state "go" with "land" and "waves" when it goes). An operation a member asked
-        for goes only with `approved` (the asked bot's call, travbot/asks.py)."""
+    def decide(self, op_id, margin, now=None, approved=False, rng=None):
+        """Once the gathering time is over: go if the pledged waves kill the defenders, and the help they got
+        lately (help_seen), at an acceptable price; when they win only without the help, a gamble (GAMBLE_CHANCE,
+        rolled once per operation with `rng`). Returns the operation (state "go" with "land" and "waves" when it
+        goes). An operation a member asked for goes only with `approved` (the asked bot's call,
+        travbot/asks.py), and never as a gamble."""
         now = now or time.time()
         with _LOCK:
             data = self._load()
@@ -243,9 +304,18 @@ class Ops:
                 return op
             if op.get("ask") and not approved:
                 return op
-            fresh, order, res = _weigh(op, margin, now)
-            op["last_try"] = {"time": now, "pledges": len(fresh), **res}
-            if acceptable(order, res):
+            fresh, order, res, extra = _weigh(op, margin, now, help_seen(data, op["alliance"], op.get("uid"), now))
+            op["last_try"] = {"time": now, "pledges": len(fresh), **res, "help": int(extra)}
+            go = acceptable(order, res)
+            if not go and extra > 0 and not op.get("ask"):
+                bare, bare_res = best_order(fresh, op["defenders"], margin)
+                if acceptable(bare, bare_res):
+                    if "gamble" not in op:   # one roll per operation, not one per round
+                        op["gamble"] = (rng or random.random)() < GAMBLE_CHANCE
+                    if op["gamble"]:
+                        order, res, go = bare, bare_res, True
+                        op["risk"] = True
+            if go:
                 # the hour the member asked for when the armies can make it, else as soon as they can
                 land = max(now + max(p["travel"] for p in order) + GO_BUFFER_S, op.get("land_at") or 0)
                 last = len(order) - 1
@@ -298,7 +368,8 @@ class Ops:
             if op["state"] == "gathering":
                 out.append(f"gathering for {where}: {len(op['pledges'])} bots pledged")
             elif op["state"] == "go":
-                out.append(f"joint strike on {where}: {len(op['waves'])} waves land in {int((op['land'] - now) // 60)} min")
+                out.append(f"joint strike on {where}: {len(op['waves'])} waves land in {int((op['land'] - now) // 60)} min"
+                           + (" (a gamble: it wins only if no help comes)" if op.get("risk") else ""))
             elif op["state"] == "done":
                 out.append(f"joint strike on {where} landed {int((now - op['land']) // 3600)} h ago")
         return out[-5:]
