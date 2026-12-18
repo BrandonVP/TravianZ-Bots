@@ -839,13 +839,14 @@ class Bot:
                 if n <= 0 or w in keep or w in coming:
                     continue
                 x, y = wref_xy(row["at"])
-                calm = now - max(last.get(w, 0), sent.get(f"{x}|{y}", 0))
-                if calm < quiet:
+                seen = max(last.get(w, 0), sent.get(f"{x}|{y}", 0))
+                if now - seen < quiet:
                     continue
                 what = join_list([f"{k} {units.name(u)}" for u, k in row["units"].items() if k])
                 self.vname = v["name"]
-                log.info("[%s] %sbring home %s from (%s|%s): no attack there for %d hours", v["name"],
-                         "[dry-run] " if self.dry_run else "", what, x, y, calm // 3600)
+                log.info("[%s] %sbring home %s from (%s|%s): %s", v["name"], "[dry-run] " if self.dry_run else "",
+                         what, x, y, f"no attack there for {int(now - seen) // 3600} hours" if seen
+                         else "no attack there on record")
                 if not self.dry_run and not self.client.send_back(row["id"]):
                     log.info("[%s] the game did not send the troops at (%s|%s) home", v["name"], x, y)
                     continue
