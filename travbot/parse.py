@@ -497,6 +497,33 @@ def parse_a2b_confirm(html):
     return None
 
 
+_KARTE_D = re.compile(r"karte\.php\?d=(\d+)")
+_SEND_BACK_R = re.compile(r"a2b\.php\?r=(\d+)")
+
+
+def parse_stationed(html):
+    """Troops of the current village stationed in other villages: the Rally Point's "Troops in other village"
+    cards (Templates/Build/16.tpl; not the oasis cards, whose first link is the player).
+    [{"id": enforcement id (a2b.php?r=<id> sends them back), "at": wref of the village they defend,
+      "units": {unit id: n}}] - the champion is not in "units"."""
+    out = []
+    for card in _soup(html).find_all("div", class_="tz-tcard"):
+        btn = card.find("a", href=_SEND_BACK_R)
+        sub = card.find("span", class_="tz-tcard-sub")
+        first = sub.find("a") if sub else None
+        if not btn or not first or not _KARTE_D.search(first.get("href", "")):
+            continue
+        units = {}
+        for tile in card.find_all("span", class_="tz-tu"):
+            img, b = tile.find("img"), tile.find("b")
+            m = _UNIT_CLASS.search(" ".join(img.get("class", []))) if img else None
+            if m and b:
+                units[int(m.group(1))] = int(re.sub(r"\D", "", b.get_text()) or 0)
+        out.append({"id": int(_SEND_BACK_R.search(btn["href"]).group(1)),
+                    "at": int(_KARTE_D.search(first["href"]).group(1)), "units": units})
+    return out
+
+
 def parse_embassy(html):
     """Embassy page: {"alliance": name or None, "invites": [{"alliance", "accept_href"}]}."""
     soup = _soup(html)

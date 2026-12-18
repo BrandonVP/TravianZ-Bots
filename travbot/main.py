@@ -37,7 +37,7 @@ from . import plan as planmod
 from . import combat, guard, rules, scoreboard, strategist, units, web
 from .advisor import Advisor
 from .mailer import Mailer
-from .client import GameClient, GameError, WorldNotOpen, tile_id
+from .client import GameClient, GameError, WorldNotOpen, tile_id, wref_xy
 from .diplomacy import Diplomacy, join_list, template_letter
 from .humans import HumanAllies
 from .expand import Expansion
@@ -64,6 +64,8 @@ SETTLER_MIN_SHIPMENT = 300      # smallest shipment worth sending to a village t
 SETTLE_CP_SHARE = 0.75  # a later village starts its Residence at this share of the next village's culture points
 REINFORCE_COOLDOWN_S = 3600  # one round of help per attacked village per hour
 REINFORCE_NOTE_S = 6 * 3600   # the "help is on the way" letter: once per attacked village per 6 hours
+RECALL_CHECK_S = 3600          # how often the Rally Points are read for troops to bring home
+RECALL_FORGET_S = 7 * 86400    # attack times kept this long in recall.json
 ALLY_STATUS_MAX_AGE_S = 2 * 3600  # ignore an allied bot's status.json older than this
 
 
@@ -144,6 +146,8 @@ class Bot:
         self.raiders = {}          # village id -> raider unit id the village can train (None: none yet)
         self.champion = ChampionKeeper(client, dry_run)
         self.champion_checked = 0.0
+        self.recall_checked = 0.0
+        self.recall_state = None   # {"last_attack": {wref: time}}, recall.json
         self.humans = HumanAllies(state_dir)   # human members of the alliance: gifts and defence
         # plan 2026-11-13-smarter-bots: world phase, village roles, army, hostile list, Wonder/relic support
         self.world = WorldClock()
@@ -791,6 +795,67 @@ class Bot:
             write_json(path, {k: ts for k, ts in sent.items() if now - ts < 24 * 3600})
         return actions
 
+    def recall(self, villages, plan):
+        """Bring reinforcements home once the village they defend has been quiet: no attack on its way and
+        none landed for defense.recall_quiet_hours (Brandon 2026-12-18: helpers stayed for good, eating the
+        host's crop). The alliance feed's attacks are noted every tick (recall.json); the Rally Points are read
+        hourly. Never from an alliance Wonder or relic village (wonder.py keeps a garrison there), and the
+        champion stays where it is. Returns actions."""
+        feed = self.humans.ally
+        if not feed:
+            return []
+        now = time.time()
+        path = self.state_dir / "recall.json"
+        if self.recall_state is None:
+            try:
+                self.recall_state = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                self.recall_state = {}
+        last = self.recall_state.setdefault("last_attack", {})
+        coming = set()
+        for a in feed.get("incoming", []):
+            w = str(a.get("to"))
+            coming.add(w)
+            last[w] = max(last.get(w, 0), a.get("arrives", 0))
+        quiet = plan["defense"].get("recall_quiet_hours", 6) * 3600
+        if quiet <= 0 or now - self.recall_checked < RECALL_CHECK_S:
+            if not self.dry_run:
+                write_json(path, self.recall_state)
+            return []
+        self.recall_checked = now
+        keep = {str(w["wref"]) for w in wonder_villages(feed) + relic_villages(feed)}
+        try:   # Bot.reinforce's send times: an attack was on its way then (also for help sent before this rule)
+            sent = json.loads((self.state_dir / "reinforce.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            sent = {}
+        actions = []
+        for v in villages:
+            if not rules.find_slot(v["state"], "Rally Point"):
+                continue
+            if v["id"] is not None:
+                self.client.select_village(v["id"])
+            for row in self.client.stationed():
+                w, n = str(row["at"]), sum(row["units"].values())
+                if n <= 0 or w in keep or w in coming:
+                    continue
+                x, y = wref_xy(row["at"])
+                calm = now - max(last.get(w, 0), sent.get(f"{x}|{y}", 0))
+                if calm < quiet:
+                    continue
+                what = join_list([f"{k} {units.name(u)}" for u, k in row["units"].items() if k])
+                self.vname = v["name"]
+                log.info("[%s] %sbring home %s from (%s|%s): no attack there for %d hours", v["name"],
+                         "[dry-run] " if self.dry_run else "", what, x, y, calm // 3600)
+                if not self.dry_run and not self.client.send_back(row["id"]):
+                    log.info("[%s] the game did not send the troops at (%s|%s) home", v["name"], x, y)
+                    continue
+                actions.append({"action": "recall", "name": f"{what} home from ({x}|{y})", "slot": 39,
+                                "reason": "no attacks there lately", "village": v["name"], "time": int(now)})
+        self.recall_state["last_attack"] = {w: t for w, t in last.items() if now - t < RECALL_FORGET_S}
+        if not self.dry_run:
+            write_json(path, self.recall_state)
+        return actions
+
     def champion_tick(self, villages, plan, roles=None, quiet=None, attacked=False):
         """Every plan["champion"]["every_minutes"]: the champion's rules (travbot/champion.py), run from
         the first village with a Champion's Hall."""
@@ -1233,6 +1298,10 @@ class Bot:
             all_actions += self.reinforce(seen, plan)
         except (requests.RequestException, GameError, ValueError, KeyError, TypeError) as e:
             log.warning("reinforcement failed: %s", e)
+        try:
+            all_actions += self.recall(seen, plan)
+        except (requests.RequestException, GameError, ValueError, KeyError, TypeError) as e:
+            log.warning("bringing reinforcements home failed: %s", e)
         try:
             all_actions += self.raids(seen, plan)
         except (requests.RequestException, GameError, ValueError, KeyError, TypeError) as e:

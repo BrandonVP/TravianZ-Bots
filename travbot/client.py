@@ -26,6 +26,12 @@ def tile_id(x, y, world_max=WORLD_MAX):
     return (world_max - y) * (world_max * 2 + 1) + (world_max + x + 1)
 
 
+def wref_xy(wref, world_max=WORLD_MAX):
+    """Coordinates (x, y) of a map tile id: the inverse of tile_id()."""
+    row, col = divmod(int(wref) - 1, world_max * 2 + 1)
+    return col - world_max, world_max - row
+
+
 def map_check(wref):
     """Checksum the map page wants next to a tile id, as Generator::getMapCheck()."""
     return hashlib.md5(str(wref).encode()).hexdigest()[5:7]
@@ -227,6 +233,22 @@ class GameClient:
         self.post("a2b.php", confirm)
         after = parse.parse_troops(parse._soup(self.get("dorf1.php"))).get(unit_id, 0)
         return after < before
+
+    def stationed(self):
+        """Troops of the current village stationed in other villages (parse.parse_stationed)."""
+        return parse.parse_stationed(self.get("build.php?id=39"))
+
+    def send_back(self, enforce_id):
+        """Send troops of the current village home from the village they defend (Rally Point "send back",
+        a2b.php?r=<id>): every unit, the champion stays. True if none of them is still there."""
+        enforce_id = int(enforce_id)
+        form = parse.parse_a2b_confirm(self.get(f"a2b.php?r={enforce_id}"))
+        if form is None or str(form.get("ckey")) != str(enforce_id) or str(form.get("c")) != "8":
+            return False   # not the send-back form: they are gone already, or not this village's
+        form["t11"] = "0"
+        self.post("a2b.php", form)
+        row = next((s for s in self.stationed() if s["id"] == enforce_id), None)
+        return row is None or not any(row["units"].values())
 
     def send_troops(self, x, y, c, slots, check_unit=None):
         """Send troops from the current village to (x|y) with the Rally Point form: c=4 raid, c=3 attack
