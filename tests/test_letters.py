@@ -174,6 +174,75 @@ class HelpLetter(unittest.TestCase):
         self.assertEqual(self.flush("AIAmbiorix", NOW + humans.HELP_LETTER_GATHER_S + 60), ["Kat of the Dead"])
 
 
+class Standing(unittest.TestCase):
+    """2026-12-20: Avenger (SOUTH) taunted AIRoman (NORTH) about its scouts and was offered help in return."""
+    BOARD = {"rows": [{"name": "AIAlaric", "alliance": "SOUTH", "bot": True},
+                      {"name": "Tut54", "alliance": "SOUTH", "bot": False},
+                      {"name": "Phoenixmod", "alliance": "NORTH", "bot": False},
+                      {"name": "Loner", "alliance": None, "bot": False}]}
+
+    def setUp(self):
+        self.m = make_mailer()
+        root = self.m.state_dir.parent
+        (root / "scoreboard.json").write_text(json.dumps(self.BOARD))
+        (root / "objectives.json").write_text(json.dumps({"alliances": {"SOUTH": {"main_enemy": "Phoenixmod"}}}))
+        self.prompts = []
+
+        def chat(url, model, msgs, *a, **k):
+            self.prompts.append(msgs[0]["content"])
+            return json.dumps({"text": "A reply long enough to be sent. AIAlaric"})
+        self.chat, mailer.llm.chat = mailer.llm.chat, chat
+        self.m.models = ["m"]
+
+    def tearDown(self):
+        mailer.llm.chat = self.chat
+
+    def test_who_stands_where(self):
+        self.assertEqual(self.m._standing("Tut54"), ("member", "SOUTH"))
+        self.assertEqual(self.m._standing("phoenixmod"), ("rival", "NORTH"))
+        self.assertEqual(self.m._standing("Loner"), ("outsider", None))
+        self.assertEqual(self.m._standing("Nobody"), ("outsider", None))
+        self.m.ally_feed = lambda: {"members": [{"name": "Loner"}]}
+        self.assertEqual(self.m._standing("Loner")[0], "member")   # the game's feed says so
+
+    def test_a_rival_is_offered_nothing_and_told_nothing(self):
+        self.m._write("Phoenixmod wrote: I saw your scouts.", None, "Phoenixmod")
+        p = self.prompts[-1]
+        self.assertIn("rival alliance NORTH", p)
+        self.assertIn("main enemy", p)
+        self.assertIn("friendly taunt back", p)
+        self.assertNotIn("Your villages right now", p)   # no stores, no weakest village
+        self.assertNotIn("(-10|-2)", p)
+        self.assertNotIn("name it exactly with its coordinates", p)
+
+    def test_the_rival_is_told_both_alliances_and_no_did_not_act_line(self):
+        self.m._write("Phoenixmod wrote: I saw your scouts.",
+                      ["The writer is not a member of your alliance, so you did not act on any request."], "Phoenixmod")
+        p = self.prompts[-1]
+        self.assertIn("you are in the alliance SOUTH", p)   # it called its own side "Rome" without this
+        self.assertNotIn("did not act", p)
+
+    def test_a_reply_in_the_wrong_shape_is_asked_for_again(self):
+        answers = iter(['{"type":"object","properties":{"text":{"type":"string"}}}',
+                        '{"text":"Scouts are scouts, Phoenixmod. AIAlaric"}'])
+        mailer.llm.chat = lambda *a, **k: next(answers)
+        self.assertEqual(self.m._write("Phoenixmod wrote: hi", None, "Phoenixmod"),
+                         "Scouts are scouts, Phoenixmod. AIAlaric")
+
+    def test_an_outsider_is_neutral(self):
+        self.m._write("Loner wrote: hi", None, "Loner")
+        p = self.prompts[-1]
+        self.assertIn("polite and neutral", p)
+        self.assertNotIn("(-10|-2)", p)
+
+    def test_a_member_gets_the_friendly_letter_as_before(self):
+        self.m._write("Tut54 wrote: which village needs clay?", None, "Tut54")
+        p = self.prompts[-1]
+        self.assertIn("AIAlaric's village (-10|-2)", p)
+        self.assertIn("friendly", p)
+        self.assertNotIn("rival", p)
+
+
 class Template(unittest.TestCase):
     def test_one_bots_help_reads_as_before(self):
         _, text = template_letter("reinforce", {"me": "AISulla", "to": "Kat", "village": "Kat's village",

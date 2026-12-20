@@ -111,7 +111,7 @@ class Requests:
         feed = self.bot.humans.ally
         member = next((m for m in (feed or {}).get("members", []) if m["name"].lower() == sender.lower()), None)
         if member is None:
-            return ["The writer is not a member of your alliance, so you only answer kindly; you did not act on "
+            return ["The writer is not a member of your alliance, so you did not act on "
                     "any request."]
         if not cfg["enabled"]:
             return ["You did not act on the requests this time."]
