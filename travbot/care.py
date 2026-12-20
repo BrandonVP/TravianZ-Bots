@@ -49,6 +49,17 @@ def _numbers(text):
     return {n.replace(",", "") for n in NUMBER.findall(text)}
 
 
+def _theirs(text, size, names=()):
+    """Every sentence that gives the member's size still says whose it is: "your village" or the village's own
+    name. The real model wrote "Our village grew from 206 to 297 people" (2026-12-19), making the member's
+    village the writer's own; such a letter is turned down and the plain one goes."""
+    marks = re.compile(r"\b(you|your|yours)\b" + "".join("|" + re.escape(n) for n in names if n), re.I)
+    for sentence in re.split(r"(?<=[.!?])\s+", text):
+        if str(size) in _numbers(sentence) and not marks.search(sentence):
+            return False
+    return True
+
+
 def _days(n):
     return "one day" if n == 1 else f"{n} days"
 
@@ -200,6 +211,8 @@ class Care:
                   f"of your alliance whom you look after, and this is your regular letter of news to them. "
                   f"The user gives you the news, one fact per line, already in your voice: 'I', 'we' and 'our' are "
                   f"you and your alliance, 'you' is {m['name']}, who has not written to you. "
+                  f"The first fact is about {m['name']}'s own village: keep it theirs, 'your village' or its name, "
+                  f"never 'our village' or 'my village'. "
                   f"Write the letter in your own words: warm, plain "
                   f"English, one or two short paragraphs, 500 to 900 characters, no lists. Tell every fact, with "
                   f"every number and every name exactly as given. Add no other fact, number, name, date, promise or "
@@ -218,6 +231,11 @@ class Care:
                 log.warning("news letter by %s failed: %s", model, e)
                 continue
             extra = _numbers(text) - allowed
+            size = sum(v["pop"] for v in m.get("villages", [])) if m.get("villages") else None
+            names = [v["name"] for v in m.get("villages", []) if own_name(v["name"], m["name"]) != "your village"]
+            if size and not _theirs(text, size, names):
+                log.info("care: the model's news letter made %s's village its own, the plain one goes instead", m["name"])
+                return None
             if not 200 <= len(text) <= 1500 or extra or GIVEAWAY.search(text.replace(self.me, "")) or TURNED.search(text):
                 log.info("care: the model's news letter did not keep to the facts (%s), the plain one goes instead",
                          f"numbers {sorted(extra)}" if extra else "length or wording")

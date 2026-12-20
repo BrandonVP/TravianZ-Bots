@@ -376,6 +376,14 @@ c24 = Care(bot24, "http://model", ["strata"])
 caremod.llm.chat = fake_chat("Greetings Caesar, as an AI I cannot say much, but your village holds 520 people and the "
                              "alliance is well. " + "Write to me whenever you like. " * 6)
 ok(c24.after_round(False, T24) == [("Caesar", "news")] and "as an AI" not in bot24.client.letters[0][2])
+# the model made the member's village its own ("Our village grew from 206 to 297", 2026-12-19): the plain letter goes
+ok("never 'our village'" in calls[0][0]["content"], "the model is told the first fact is the member's village")
+ok(caremod._theirs("Your village grew from 206 to 297 people. We are well.", 297))
+ok(caremod._theirs("Caesarburg keeps growing - from 402 to 455 people.", 455, ["Caesarburg"]))
+ok(caremod._theirs("You have 1,250 people now.", 1250), "a number with a comma")
+ok(not caremod._theirs("Greetings Tut54,\n\nOur village has grown from 206 to 297 people in three days.", 297))
+ok(not caremod._theirs("My village grew to 455 people. Your alliance is strong.", 455), "sentence by sentence")
+ok(caremod._theirs("The North counts 4 members and 7,655 people.", 455), "other numbers are not the member's size")
 ok(caremod._numbers("Caesar2k1 has 1,250 people on day 27, in 3 shipments.") == {"1250", "27", "3"}, "digits in a name are not numbers")
 ok(caremod.TURNED.search("Your merchants delivered 500") and caremod.TURNED.search("since your last letter")
    and not caremod.TURNED.search("Our merchants brought you 500 since I last wrote"))
@@ -390,6 +398,24 @@ bot31 = Bot("state", "AIBot", north2(pop=520, t=T31))
 caremod.llm.chat = boom
 ok(Care(bot31, "http://model", ["strata"]).after_round(False, T31) == [("Caesar", "news")]
    and "Caesarburg stands at 520 people." in bot31.client.letters[0][2], "the model is down, no growth: still a letter")
+
+# a week on, the model words every fact but makes Caesarburg "our village": the plain letter goes
+T38 = T31 + NEWS_EVERY_S + 60
+bot38 = Bot("state", "AIBot", north2(pop=560, t=T38))
+calls.clear()
+
+
+def turned_chat(url, model, messages, schema, **kw):
+    calls.append(messages)
+    return json.dumps({"text": "Greetings Caesar,\n\n" + messages[1]["content"].replace("\n", " ").replace(
+        "Caesarburg grew", "Our village grew") + " Write to me if you are short of anything.\n\nAIBot"})
+
+
+caremod.llm.chat = turned_chat
+ok(Care(bot38, "http://model", ["strata"]).after_round(False, T38) == [("Caesar", "news")], "a letter still goes")
+ok("Caesarburg grew from 520 to 560" in calls[0][1]["content"], calls and calls[0][1]["content"])
+ok("Our village grew" not in bot38.client.letters[0][2] and "Some news from our corner" in bot38.client.letters[0][2]
+   and "Caesarburg grew from 520 to 560" in bot38.client.letters[0][2], bot38.client.letters[0][2])
 
 # the nearest bot is away: the next one writes a day later
 root2 = pathlib.Path(tempfile.mkdtemp())
