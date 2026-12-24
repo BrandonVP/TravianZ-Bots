@@ -1023,6 +1023,11 @@ class Bot:
             state = self.client.village()
 
         capital = (vid is not None and vid == self.capital) or village_count == 1
+        if capital and self.diplomacy:
+            # Local change 2026-12-23: out of the alliance with no Embassy (destroyed): rebuild it first
+            emb = self.diplomacy.embassy_target()
+            if emb:
+                plan = {**plan, "building_targets": [emb] + plan["building_targets"]}
         if capital:
             try:
                 if self._production_bonus(state, plan, actions):

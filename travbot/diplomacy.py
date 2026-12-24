@@ -17,7 +17,8 @@ founder: with an Embassy at level 3 it founds the alliance, then invites each pl
          alliance's member limit. New human members get a welcome letter. Letters are templates; real questions
          are answered by hand (mail/mailbot.py) - the bot never reads or marks its inbox.
 member:  with an Embassy at level 1 it accepts an invitation from an alliance on its accept_from list and thanks
-         the founder. Until then it waits - the building targets in its plan get the Embassy built.
+         the founder. Until then it waits - embassy_target() puts the Embassy first in the capital's building targets
+         (also after its only Embassy is destroyed and the game drops it from the alliance).
 
 Runtime progress lives in state/diplomacy_state.json. The game decides everything; the bot only uses its pages.
 """
@@ -64,6 +65,17 @@ class Diplomacy:
         return {"role": self.config().get("role", "none"), "alliance": st.get("alliance"),
                 "invited": sorted(st.get("invited", {})), "members": st.get("members", [])}
 
+    def embassy_target(self):
+        """{"name": "Embassy", "level": n} while this bot should be in an alliance and is not (e.g. its only
+        Embassy was destroyed), else None. The capital builds it first: level 1 to accept an invitation,
+        3 for a founder to found the alliance again."""
+        role = self.config().get("role", "none")
+        if role not in ("founder", "member"):
+            return None
+        if _load(self.state_path, {}).get("alliance"):
+            return None
+        return {"name": "Embassy", "level": 3 if role == "founder" else 1}
+
     def step(self, client, villages, dry_run=False):
         """One diplomacy step per round. `villages`: [{"id", "name", "state"}]. Returns a log line or None."""
         cfg = self.config()
@@ -79,6 +91,14 @@ class Diplomacy:
                 if best is None or lvl > best[2]:
                     best = (v, slot, lvl)
         if best is None:
+            # Local change 2026-12-23: no Embassy left (destroyed in an attack): the game has dropped the player
+            # from the alliance. Record that, so embassy_target() has the capital rebuild one and the waiting
+            # invitation can be accepted again.
+            st = _load(self.state_path, {"alliance": None, "invited": {}, "members": [], "letters": []})
+            if st.get("alliance"):
+                st["alliance"] = None
+                _save(self.state_path, st)
+                return "no Embassy left: out of the alliance, rebuilding one"
             return None
         v, slot, level = best
         st = _load(self.state_path, {"alliance": None, "invited": {}, "members": [], "letters": []})

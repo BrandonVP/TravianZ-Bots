@@ -247,6 +247,12 @@ class Requests:
         etruscan = tile.get("tribe") == 5
         if etruscan:
             return tile, 3, True, None
+        if tile["owner"].lower() in {b.lower() for b in self.bot.hostiles.bots}:
+            # Local change 2026-12-22: the bots never go on the hostile list (intel.py), so a bot that did attack
+            # the alliance used to be refused with "has not attacked your alliance" - untrue. Say the real reason.
+            return None, None, None, (f"{tile['owner']} is one of the AI rulers, and the AI rulers never move "
+                                      f"against each other, whatever has passed between them - that is a "
+                                      f"standing rule, not a judgement of this request. {did_not}")
         if uid is None:
             return None, None, None, (f"{tile['owner']} has not attacked your alliance, and you only move against "
                                       f"those who do (or the Etruscans). {did_not}")
