@@ -231,7 +231,10 @@ class NpcWhileBusy(unittest.TestCase):
                                  npc_trade=lambda slot, m1, target: trades.append(target))
         b = SimpleNamespace(client=client, busy_at={}, npc_last={}, vname="v", dry_run=False,
                             _gold_keep=lambda st, p, cap: 0, _inspect=inspect)
+        b.state_dir = pathlib.Path(tempfile.mkdtemp())
         b._note_busy = lambda vid, st, info: mainmod.Bot._note_busy(b, vid, st, info)
+        b._busy_limit = lambda vid: mainmod.Bot._busy_limit(b, vid)
+        b._set_busy = lambda vid, n: mainmod.Bot._set_busy(b, vid, n)
         return b, trades
 
     def state(self, queue_len):

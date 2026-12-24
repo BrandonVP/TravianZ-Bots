@@ -27,6 +27,7 @@ import math
 import os
 import pathlib
 import random
+import re
 import threading
 import time
 
@@ -120,6 +121,30 @@ def ally_status(state_dir):
     return out
 
 
+# Push protection (2026-12-24): the game lets an account take only 24 hours of its own production a day from
+# other players. The bots kept offering: 895 refused shipments in 16 hours, each one a market page, a village
+# page and a send form. account -> (resources it can still take, when to ask the game again); shared by all
+# the bots of this process, a refusal one of them gets spares the others.
+PUSH_ROOM = {}
+PUSH_RETRY_S = 30 * 60
+
+
+def push_room(account):
+    """What `account` can still receive from other players, or None when nothing is known (or it is time to
+    try again)."""
+    room, until = PUSH_ROOM.get(account, (None, 0))
+    return room if time.time() < until else None
+
+
+def note_push_refusal(account, reason):
+    """Remember the room the game named when it refused a shipment to `account`. True if it was that refusal."""
+    m = re.search(r"can only receive ([\d,.]+) more", reason or "")
+    if not account or not m:
+        return False
+    PUSH_ROOM[account] = (int(re.sub(r"\D", "", m.group(1)) or 0), time.time() + PUSH_RETRY_S)
+    return True
+
+
 def write_json(path, data):
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
@@ -168,6 +193,13 @@ class Bot:
         self.npc_last = {}         # village id -> time of its last NPC trade
         self.busy_at = {}          # village id -> length of its build queue when the game last said the workers
                                    # are busy (the limit depends on tribe, Patronage and master-builder orders)
+        # kept in busy.json (2026-12-24): after every restart each village paid for one NPC trade (250 gold) the
+        # builders then refused, just to learn this again (12 of 80 trades in 16 hours)
+        try:
+            saved = json.loads((state_dir / "busy.json").read_text(encoding="utf-8"))
+            self.busy_at = {None if k == "None" else int(k): int(n) for k, n in saved.items()}
+        except (OSError, ValueError, AttributeError):
+            pass
         self.stances = {}          # wref -> guard.decide() result for the alliance's attacked bot villages
         self.stepped_aside = {}    # own village id -> arrival of the last wave it stepped aside for
 
@@ -440,7 +472,7 @@ class Bot:
             return False
         # the builders are busy: the build page says only "not enough resources" while the stock is short, so
         # the trade went through and the order was then refused (2026-12-18: 13 trades in two days, 250 gold each)
-        if len(state.get("queue") or []) >= self.busy_at.get(vid, 10 ** 6):
+        if len(state.get("queue") or []) >= self._busy_limit(vid):
             return False
         cands = ([first] if first else []) or rules.field_candidates(state, plan) \
             or rules.building_candidates(state, plan)
@@ -480,10 +512,27 @@ class Bot:
             self._note_busy(vid, state, info)
         return True
 
+    def _busy_limit(self, vid):
+        """The build-queue length at which this village's workers are busy. A village that has not hit it yet
+        takes the highest one of the account's other villages (same tribe, same Patronage), not 'unknown'."""
+        if vid in self.busy_at:
+            return self.busy_at[vid]
+        return max(self.busy_at.values(), default=10 ** 6)
+
+    def _set_busy(self, vid, n):
+        if self.busy_at.get(vid) == n:
+            return
+        self.busy_at[vid] = n
+        if not self.dry_run:
+            try:
+                write_json(self.state_dir / "busy.json", {str(k): v for k, v in self.busy_at.items()})
+            except OSError as e:
+                log.warning("busy.json not written: %s", e)
+
     def _note_busy(self, vid, state, info):
         """Remember the queue length at which the game said the workers are busy (see _npc)."""
         if vid is not None and "workers" in (info.get("status") or "").lower():
-            self.busy_at[vid] = len(state.get("queue") or [])
+            self._set_busy(vid, len(state.get("queue") or []))
 
     def _spend_gold(self, vid, state, plan, actions, capital=False):
         """Finish good-value running jobs with spare village gold. Returns True if something was finished."""
@@ -543,7 +592,7 @@ class Bot:
                             and rules.is_young(st, richest, sp):
                         x, y = av["coords"]
                         young.append({"id": tile_id(x, y), "name": _owned(a.get('account'), av['name']),
-                                      "x": x, "y": y, "state": st, "ally": True})
+                                      "x": x, "y": y, "state": st, "ally": True, "owner": a.get("account")})
         actions = []
         for r in young:
             rsp = sp
@@ -557,6 +606,9 @@ class Bot:
             for i, d in enumerate(donors):
                 if d["id"] == r["id"] or (i >= grown and rules.total_production(d["state"]) <= r_prod):
                     continue
+                room = push_room(r.get("owner")) if r.get("ally") else None
+                if room is not None and room < rsp["min_shipment"]:
+                    break  # the game takes nothing more for this account for now: no donor needs to ask
                 self.vname = d["name"]
                 slot = rules.find_slot(d["state"], "Marketplace")
                 if d["id"] is not None:
@@ -574,6 +626,10 @@ class Bot:
                                       None if upto else rules.working_float(state))
                 if not ship:
                     continue
+                if room is not None and sum(ship.values()) > room:
+                    # more than the game would take for that account right now: send what it does take
+                    part = room / sum(ship.values())
+                    ship = {k: int(n * part) for k, n in ship.items()}
                 log.info("[%s] %ssend %s to %s (%s|%s): %s", d["name"],
                          "[dry-run] " if self.dry_run else "",
                          ", ".join(f"{k} {n}" for k, n in ship.items() if n), r["name"], r["x"], r["y"],
@@ -583,12 +639,17 @@ class Bot:
                 if not ok:
                     log.info("[%s] the game refused the shipment to %s: %s", d["name"], r["name"],
                              getattr(self.client, "send_error", None) or "no reason given")
+                    if r.get("ally") and note_push_refusal(r.get("owner"), getattr(self.client, "send_error", None)):
+                        log.info("no more shipments to %s for %d min unless they fit in what the game named",
+                                 r.get("owner"), PUSH_RETRY_S // 60)
                     continue
                 actions.append({"action": "send", "name": f"resources to {r['name']}", "slot": slot,
                                 "reason": ", ".join(f"{k} {n}" for k, n in ship.items() if n),
                                 "village": d["name"], "time": int(time.time())})
                 for k, n in ship.items():
                     r["state"]["resources"][k]["amount"] += n
+                if room is not None and not self.dry_run:   # what is left of the room the game named
+                    PUSH_ROOM[r["owner"]] = (room - sum(ship.values()), PUSH_ROOM[r["owner"]][1])
         return actions
 
     def _ally_tiles(self):
@@ -1102,8 +1163,8 @@ class Bot:
                         self._act(cand, info["href"], actions, label)
                         placed = True
                         # an order went in at this length: the limit is higher than remembered
-                        if len(state.get("queue") or []) >= self.busy_at.get(vid, 10 ** 6):
-                            self.busy_at[vid] = len(state.get("queue") or []) + 1
+                        if len(state.get("queue") or []) >= self._busy_limit(vid):
+                            self._set_busy(vid, len(state.get("queue") or []) + 1)
                         break
                     if info.get("cost"):
                         waits.append(rules.seconds_until_affordable(info["cost"], rules.stock(state)))
