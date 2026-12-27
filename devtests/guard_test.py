@@ -123,6 +123,8 @@ def bot(forces, wave_in=500, tmp=[0]):
                         hostiles=Hostiles(forces), raid=Raid(), stances={}, stepped_aside={}, vname="",
                         state_dir=pathlib.Path(tempfile.mkdtemp()))
     b._posts = lambda vs: mainmod.Bot._posts(b, vs)
+    b._moved = lambda: mainmod.Bot._moved(b)
+    b._moved_add = lambda e: mainmod.Bot._moved_add(b, e)
     b._step_aside = lambda *a: mainmod.Bot._step_aside(b, *a)
     return b, c
 

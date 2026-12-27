@@ -56,6 +56,7 @@ class FakeClient:
     def __init__(self, rows):
         self.rows = rows
         self.sent_back, self.selected, self.reads = [], [], 0
+        self.orders, self.accept = [], True
 
     def select_village(self, vid):
         self.selected.append(vid)
@@ -67,6 +68,10 @@ class FakeClient:
     def send_back(self, enforce_id):
         self.sent_back.append(enforce_id)
         return True
+
+    def send_troops(self, x, y, c, slots, check_unit=None):
+        self.orders.append((self.selected[-1] if self.selected else None, x, y, c, dict(slots)))
+        return self.accept
 
 
 class Humans:
@@ -83,6 +88,7 @@ def make_bot(tmp, rows, feed):
     bot.recall_checked = 0.0
     bot.recall_state = None
     bot.vname = ""
+    bot.coords = {}
     return bot
 
 
@@ -167,5 +173,72 @@ class Recall(unittest.TestCase):
         self.assertEqual(bot.client.reads, 0)
 
 
+class MovedHome(unittest.TestCase):
+    """Troops sent to an own village with a Muster Field live there (game rule, 2026-12-26): no reinforcement
+    to send back, so Bot.recall sends the helpers home as a new order once the village has been quiet."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        rally = {39: {"name": "Rally Point", "level": 1}}
+        self.villages = [
+            {"id": 1000, "name": "Home", "state": {"buildings": rally, "queue": [], "troops": {81: 40},
+                                                   "incoming": {"attacks": 0}}},
+            {"id": 2000, "name": "Young", "state": {"buildings": rally, "queue": [], "troops": {81: 310, 201: 30},
+                                                    "incoming": {"attacks": 0}}}]
+        self.plan = {"defense": {"recall_quiet_hours": 6, "reinforce_keep": 10}}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def bot(self, age_h, units=None):
+        bot = make_bot(self.tmp.name, [], feed())
+        bot.coords = {1000: (5, 5), 2000: (8, 9)}
+        moved = [{"at": [8, 9], "home": [5, 5], "units": units or {"81": 300, "201": 20}, "time": time.time() - age_h * 3600}]
+        (pathlib.Path(self.tmp.name) / "moved.json").write_text(json.dumps(moved))
+        return bot
+
+    def left(self):
+        return json.loads((pathlib.Path(self.tmp.name) / "moved.json").read_text())
+
+    def test_quiet_village_sends_the_helpers_home(self):
+        bot = self.bot(7)
+        acts = bot.recall(self.villages, self.plan)
+        self.assertEqual(bot.client.orders, [(2000, 5, 5, 2, {1: 300, 12: 20})])   # from Young, as a reinforcement
+        self.assertEqual([a["action"] for a in acts], ["recall"])
+        self.assertEqual(self.left(), [])
+
+    def test_they_stay_while_it_is_not_quiet_yet(self):
+        bot = self.bot(2)
+        bot.recall(self.villages, self.plan)
+        self.assertEqual(bot.client.orders, [])
+        self.assertEqual(len(self.left()), 1)
+
+    def test_they_stay_while_an_attack_is_on_its_way(self):
+        bot = self.bot(7)
+        self.villages[1]["state"]["incoming"]["attacks"] = 1
+        bot.recall(self.villages, self.plan)
+        self.assertEqual(bot.client.orders, [])
+
+    def test_only_those_still_alive_go_and_the_village_keeps_its_own(self):
+        bot = self.bot(7)
+        self.villages[1]["state"]["troops"] = {81: 120, 201: 0}
+        bot.recall(self.villages, self.plan)
+        self.assertEqual(bot.client.orders, [(2000, 5, 5, 2, {1: 110})])   # 120 there, 10 kept
+
+    def test_a_lost_village_is_forgotten(self):
+        bot = self.bot(7)
+        bot.recall(self.villages[:1], self.plan)
+        self.assertEqual((bot.client.orders, self.left()), ([], []))
+
+    def test_three_refusals_and_the_bot_stops_asking(self):
+        bot = self.bot(7)
+        bot.client.accept = False
+        for _ in range(4):
+            bot.recall_checked = 0.0
+            bot.recall(self.villages, self.plan)
+        self.assertEqual((len(bot.client.orders), self.left()), (3, []))
+
+
 if __name__ == "__main__":
     unittest.main()
+

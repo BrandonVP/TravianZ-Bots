@@ -776,8 +776,10 @@ class Bot:
         d = plan["defense"]
         if not d["reinforce"] or d["reinforce_share"] <= 0:
             return []
-        targets = [{"name": v["name"], "coords": self.coords.get(v["id"]), "incoming": v["state"]["incoming"]}
-                   for v in villages]
+        # "moves_in": troops sent to an own village with a Muster Field live there from then on (game rule,
+        # 2026-12-26), so there is nothing to send back: Bot.recall sends them home as a new order (moved.json)
+        targets = [{"name": v["name"], "coords": self.coords.get(v["id"]), "incoming": v["state"]["incoming"],
+                    "moves_in": bool(rules.find_slot(v["state"], "Rally Point"))} for v in villages]
         for a in self.allies:
             targets += [{"name": _owned(a.get('account'), v['name']), "coords": v.get("coords"),
                          "incoming": v.get("incoming") or {}} for v in a.get("villages", [])]
@@ -848,6 +850,11 @@ class Bot:
                     log.info("[%s] the game refused the reinforcement to %s", v["name"], t["name"])
                     continue
                 sent[key] = now
+                if t.get("moves_in") and not self.dry_run:
+                    gone = {str(u): n for u, n in going.items()}
+                    if skirm and units.extra_slot(skirm) in extra:
+                        gone[str(skirm)] = extra[units.extra_slot(skirm)]
+                    self._moved_add({"at": [tx, ty], "home": list(c), "units": gone, "time": now})
                 for u, n in going.items():
                     sent_here[units.name(u)] = sent_here.get(units.name(u), 0) + n
                 if skirm and units.extra_slot(skirm) in extra:
@@ -866,6 +873,62 @@ class Bot:
                     log.warning("could not write to %s: %s", t.get("human"), e)
         if not self.dry_run:
             write_json(path, {k: ts for k, ts in sent.items() if now - ts < 24 * 3600})
+        return actions
+
+    def _moved(self):
+        """Troops that moved into an own village to help it: [{"at": [x, y], "home": [x, y], "units", "time"}]."""
+        try:
+            data = json.loads((self.state_dir / "moved.json").read_text(encoding="utf-8"))
+            return data if isinstance(data, list) else []
+        except (OSError, ValueError):
+            return []
+
+    def _moved_add(self, entry):
+        write_json(self.state_dir / "moved.json", self._moved() + [entry])
+
+    def _send_moved_home(self, villages, plan, last, sent, coming, quiet, now):
+        """The helpers that moved into an own village go back to the village they came from once it has been
+        quiet, the way reinforcements are called home. Returns actions."""
+        moved, kept, actions = self._moved(), [], []
+        by_xy = {tuple(self.coords[v["id"]]): v for v in villages if self.coords.get(v["id"])}
+        for m in moved:
+            at, home = tuple(m["at"]), tuple(m["home"])
+            tv, hv = by_xy.get(at), by_xy.get(home)
+            if not tv or not hv or m.get("tries", 0) >= 3 or now - m.get("time", 0) > RECALL_FORGET_S:
+                continue   # one of the two villages is lost, or the game keeps refusing: forget it
+            w = str(tile_id(*at))
+            seen = max(last.get(w, 0), sent.get(f"{at[0]}|{at[1]}", 0), m.get("time", 0))
+            if w in coming or tv["state"]["incoming"]["attacks"] or now - seen < quiet:
+                kept.append(m)
+                continue
+            keep = plan["defense"].get("reinforce_keep", 0)
+            going = {}
+            for u, n in m["units"].items():
+                n = min(int(n), max(0, tv["state"]["troops"].get(int(u), 0) - keep))
+                if n >= 1:
+                    going[int(u)] = n
+            if not going:
+                continue   # they fell there
+            what = join_list([f"{n} {units.name(u)}" for u, n in going.items()])
+            self.vname = tv["name"]
+            log.info("[%s] %ssend %s home to %s (%s|%s): they moved in to help, no attack here for %d hours",
+                     tv["name"], "[dry-run] " if self.dry_run else "", what, hv["name"], home[0], home[1],
+                     int(now - seen) // 3600)
+            if self.dry_run:
+                kept.append(m)
+                continue
+            if tv["id"] is not None:
+                self.client.select_village(tv["id"])
+            slots = {(units.extra_slot(u) if u >= 200 else form_slot(u)): n for u, n in going.items()}
+            first = next(iter(going))
+            if not self.client.send_troops(home[0], home[1], 2, slots, first):
+                log.info("[%s] the game did not send the helpers home to %s", tv["name"], hv["name"])
+                kept.append({**m, "tries": m.get("tries", 0) + 1})
+                continue
+            actions.append({"action": "recall", "name": f"{what} home to {hv['name']}", "slot": 39,
+                            "reason": "no attacks here lately", "village": tv["name"], "time": int(now)})
+        if not self.dry_run and kept != moved:
+            write_json(self.state_dir / "moved.json", kept)
         return actions
 
     def recall(self, villages, plan):
@@ -925,6 +988,10 @@ class Bot:
                     continue
                 actions.append({"action": "recall", "name": f"{what} home from ({x}|{y})", "slot": 39,
                                 "reason": "no attacks there lately", "village": v["name"], "time": int(now)})
+        try:
+            actions += self._send_moved_home(villages, plan, last, sent, coming, quiet, now)
+        except (requests.RequestException, GameError, ValueError, KeyError) as e:
+            log.warning("sending the helpers home failed: %s", e)
         self.recall_state["last_attack"] = {w: t for w, t in last.items() if now - t < RECALL_FORGET_S}
         if not self.dry_run:
             write_json(path, self.recall_state)
