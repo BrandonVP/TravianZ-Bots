@@ -40,11 +40,13 @@ class Base(unittest.TestCase):
         self.pages = []          # what parse_embassy returns, in order
         self.ids = {}            # what parse_alliance_member_ids returns
         self.err = None          # what parse_form_error returns
+        self.rights = {1, 2, 3, 4, 5, 6, 100}   # what parse_alliance_rights returns (the leader's)
         ps = [mock.patch.object(diplomacy.rules, "find_slot", lambda state, name: 25),
               mock.patch.object(diplomacy.rules, "building_level", lambda state, name: state.get(name, 3)),
               mock.patch.object(diplomacy.parse, "parse_embassy", lambda html: self.pages.pop(0)),
               mock.patch.object(diplomacy.parse, "parse_alliance_member_ids", lambda html: dict(self.ids)),
               mock.patch.object(diplomacy.parse, "parse_alliance_members", lambda html: list(self.ids)),
+              mock.patch.object(diplomacy.parse, "parse_alliance_rights", lambda html: set(self.rights)),
               mock.patch.object(diplomacy.parse, "parse_form_error", lambda html: self.err)]
         for p in ps:
             p.start()
@@ -88,8 +90,9 @@ class FounderOut(Base):
     def test_back_as_a_plain_member_it_stays_quiet_when_it_may_not_invite(self):
         d = self.bot(FOUNDER, "AIBot")
         self.pages = [{"alliance": "The North Alliance", "invites": []}]
-        self.ids, self.err = {"AIBot": 8}, "You don't have enough permissions!"
+        self.ids, self.rights = {"AIBot": 8}, set()
         self.assertIsNone(d.step(self.client, VILLAGES))
+        self.assertEqual(self.client.posts, [])
 
 
 class MemberLooksAfterFounder(Base):
@@ -114,9 +117,11 @@ class MemberLooksAfterFounder(Base):
     def test_a_member_without_the_right_to_invite_stays_quiet(self):
         d = self.bot(MEMBER, "AIRoman")
         self.pages = [{"alliance": "The North Alliance", "invites": []}]
-        self.ids, self.err = {"AIRoman": 10}, "You don't have enough permissions!"
+        self.ids, self.rights = {"AIRoman": 10}, set()
+        (self.dir / "diplomacy_state.json").write_text(json.dumps({"restore": "AIBot"}), encoding="utf-8")
         self.assertIsNone(d.step(self.client, VILLAGES))
-        self.assertNotIn("restore", self.state())
+        self.assertEqual(self.client.posts, [])
+        self.assertNotIn("restore", self.state())      # a flag set by mistake is dropped
 
     def test_nothing_is_sent_while_the_founder_is_a_member(self):
         d = self.bot(MEMBER, "AILucius")

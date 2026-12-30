@@ -579,6 +579,18 @@ def parse_alliance_member_ids(html):
     return out
 
 
+def parse_alliance_rights(html):
+    """The option numbers this member may use, from the alliance options page (allianz.php?s=5): one button per
+    right held, e.g. 4 = invite a player, 1 = positions and rights. The game refuses the rest without an error."""
+    out = set()
+    for b in _soup(html).select("button[name='o']"):
+        try:
+            out.add(int(b.get("value", "")))
+        except ValueError:
+            pass
+    return out
+
+
 def parse_form_error(html):
     """The first non-empty error text on a page (e.g. an invitation that was refused), or None."""
     for el in _soup(html).select("p.error, span.error"):

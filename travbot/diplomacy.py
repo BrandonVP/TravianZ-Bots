@@ -173,6 +173,8 @@ class Diplomacy:
         members = parse.parse_alliance_members(client.get("allianz.php"))
         st["members"] = members
         now = time.time()
+        if 4 not in parse.parse_alliance_rights(client.get("allianz.php?s=5")):
+            return None   # back in as a plain member: the leader gives the rights back (_founder_care)
         for name in cfg.get("invite", []):
             if name in members:
                 continue
@@ -279,6 +281,11 @@ class Diplomacy:
         ids = parse.parse_alliance_member_ids(client.get("allianz.php"))
         if not ids:
             return None   # the member list could not be read: do nothing
+        rights = parse.parse_alliance_rights(client.get("allianz.php?s=5"))
+        if 4 not in rights or 1 not in rights:
+            st.pop("restore", None)   # not the leader: the game would refuse both steps without saying so
+            st.pop("restore_tries", None)
+            return None
         if founder not in ids:
             if now - st.get("invited", {}).get(founder, 0) < REINVITE_S:
                 return None
