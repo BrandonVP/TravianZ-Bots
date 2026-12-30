@@ -1156,6 +1156,11 @@ class Bot:
             emb = self.diplomacy.embassy_target()
             if emb:
                 plan = {**plan, "building_targets": [emb] + plan["building_targets"]}
+        elif self.diplomacy and village_count > 1:
+            # 2026-12-29: one more village keeps a spare Embassy, so one lost Embassy no longer costs the alliance
+            emb = self.diplomacy.spare_embassy_target(vid, state, set(self.coords))
+            if emb:
+                plan = {**plan, "building_targets": [emb] + plan["building_targets"]}
         if capital:
             try:
                 if self._production_bonus(state, plan, actions):

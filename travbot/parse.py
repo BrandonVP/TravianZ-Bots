@@ -564,6 +564,21 @@ def parse_alliance_members(html):
     return [td.get_text(strip=True) for td in table.find_all("td", class_="pla")]
 
 
+def parse_alliance_member_ids(html):
+    """{player name: uid} from the alliance overview's member list (same two layouts as parse_alliance_members)."""
+    soup = _soup(html)
+    links = soup.select("div.tz-ally-member .tz-ally-mname a[href*='spieler.php']")
+    if not links:
+        table = soup.find("table", id="member")
+        links = [td.find("a") for td in table.find_all("td", class_="pla")] if table is not None else []
+    out = {}
+    for a in links:
+        m = re.search(r"uid=(\d+)", a.get("href", "")) if a is not None else None
+        if m:
+            out[a.get_text(strip=True)] = int(m.group(1))
+    return out
+
+
 def parse_form_error(html):
     """The first non-empty error text on a page (e.g. an invitation that was refused), or None."""
     for el in _soup(html).select("p.error, span.error"):

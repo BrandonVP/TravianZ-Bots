@@ -32,6 +32,9 @@ from . import parse, rules
 log = logging.getLogger(__name__)
 
 REINVITE_S = 24 * 3600
+FOUND_RETRY_S = 3600   # a founding the game refused (the alliance still exists) is tried again this much later
+FOUNDER_CHECK_S = 3600  # how often a member looks whether its founder is still in the alliance
+SPARE_MAIN_LEVEL = 5   # a village takes the spare Embassy once its Main Building has this level
 NEVER_PLAYED_S = 600   # last page view within 10 min of sign-up: never really played (2026-11-24)
 RECRUIT_DEFAULTS = {"recruit_after_h": 3, "recruit_per_day": 5, "reinvite_days": 7, "max_invites": 2}
 
@@ -76,6 +79,28 @@ class Diplomacy:
             return None
         return {"name": "Embassy", "level": 3 if role == "founder" else 1}
 
+    def spare_embassy_target(self, vid, state, known_ids):
+        """{"name": "Embassy", "level": n} for the one village, not the capital, that keeps a second Embassy
+        (Brandon 2026-12-29: AIBot's only Embassy was destroyed, the game dropped it from its own alliance and
+        made another bot the leader). The first village without an Embassy and with Main Building
+        SPARE_MAIN_LEVEL takes the job and keeps it (diplomacy_state.json "spare") until the bot loses it."""
+        role = self.config().get("role", "none")
+        if role not in ("founder", "member") or vid is None:
+            return None
+        st = _load(self.state_path, {})
+        spare = st.get("spare")
+        if spare is not None and known_ids and spare not in known_ids:
+            spare = None   # that village is gone
+        if spare is None:
+            if rules.find_slot(state, "Embassy") or rules.building_level(state, "Main Building") < SPARE_MAIN_LEVEL:
+                return None
+            st = _load(self.state_path, {"alliance": None, "invited": {}, "members": [], "letters": []})
+            st["spare"] = spare = vid
+            _save(self.state_path, st)
+        if spare != vid:
+            return None
+        return {"name": "Embassy", "level": 3 if role == "founder" else 1}
+
     def step(self, client, villages, dry_run=False):
         """One diplomacy step per round. `villages`: [{"id", "name", "state"}]. Returns a log line or None."""
         cfg = self.config()
@@ -116,15 +141,33 @@ class Diplomacy:
 
     def _founder(self, client, cfg, st, page, slot, level, dry_run):
         if not page["alliance"]:
+            # 2026-12-29: a founder that lost its Embassy is dropped while the alliance lives on under a new
+            # leader. Its own alliance cannot be founded twice: it goes back in by invitation, like a member.
+            own = {cfg["name"].lower(), cfg["tag"].lower()}
+            for inv in page["invites"]:
+                if inv["alliance"].lower() not in own:
+                    continue
+                if dry_run:
+                    return f"[dry-run] would accept the invitation back into {inv['alliance']}"
+                client.get(inv["accept_href"])
+                page = parse.parse_embassy(client.get(f"build.php?id={slot}"))
+                st["alliance"] = page["alliance"]
+                if not page["alliance"]:
+                    return f"could not accept the invitation back into {inv['alliance']} yet"
+                return f"back in {inv['alliance']} by invitation"
             if level < 3:
                 return None  # the plan builds the Embassy up to 3 first
+            if time.time() - st.get("found_failed", 0) < FOUND_RETRY_S:
+                return None
             if dry_run:
                 return f"[dry-run] would found the alliance [{cfg['tag']}] {cfg['name']}"
             client.post("build.php", {"ft": "ali1", "id": slot, "ally1": cfg["tag"], "ally2": cfg["name"], "s1": "ok"})
             page = parse.parse_embassy(client.get(f"build.php?id={slot}"))
             st["alliance"] = page["alliance"]
             if not page["alliance"]:
-                return "could not found the alliance yet (name or tag taken?)"
+                st["found_failed"] = time.time()
+                return "could not found the alliance (it exists already?): waiting for an invitation back into it"
+            st.pop("found_failed", None)
             return f"founded the alliance [{cfg['tag']}] {cfg['name']}"
 
         members = parse.parse_alliance_members(client.get("allianz.php"))
@@ -144,6 +187,8 @@ class Diplomacy:
             if err and "already in this alliance" in err.lower():
                 st["members"] = st["members"] + [name]   # the member list missed them: nothing to do
                 continue
+            if err and "permission" in err.lower():
+                return None   # back in as a plain member: the leader gives the rights back (_founder_care)
             if err and "already invited" not in err.lower():
                 return f"invitation to {name} refused: {err}"
             subject, text = self.writer("invite", {"me": self.me, "to": name, "alliance": cfg["name"],
@@ -222,9 +267,50 @@ class Diplomacy:
 
     # --- member ----------------------------------------------------------------
 
+    def _founder_care(self, client, cfg, st, dry_run):
+        """A member looks after a founder that fell out of the alliance (2026-12-29). Hourly: if the founder
+        is missing, invite it; once it is back, give it every right again. Both work only for the member the
+        game made leader - the others are refused and stay quiet."""
+        founder = cfg.get("founder")
+        now = time.time()
+        if not founder or now - st.get("founder_check", 0) < FOUNDER_CHECK_S:
+            return None
+        st["founder_check"] = now
+        ids = parse.parse_alliance_member_ids(client.get("allianz.php"))
+        if not ids:
+            return None   # the member list could not be read: do nothing
+        if founder not in ids:
+            if now - st.get("invited", {}).get(founder, 0) < REINVITE_S:
+                return None
+            if dry_run:
+                return f"[dry-run] would invite the founder {founder} back"
+            st.setdefault("invited", {})[founder] = now
+            err = parse.parse_form_error(client.post("allianz.php", {"s": 5, "o": 4, "a": 4, "a_name": founder,
+                                                                     "s1": "ok"}))
+            if err and "already invited" not in err.lower():
+                return None if "permission" in err.lower() else f"invitation to the founder {founder} refused: {err}"
+            st["restore"] = founder
+            return f"invited the founder {founder} back into the alliance"
+        if st.get("restore") == founder:
+            if dry_run:
+                return f"[dry-run] would give the founder {founder} its rights back"
+            data = {"s": 5, "o": 1, "a": 1, "a_user": ids[founder], "a_titel": "Founder", "s1": "ok"}
+            data.update({f"e{i}": 1 for i in range(1, 8)})
+            err = parse.parse_form_error(client.post("allianz.php", data))
+            if err:
+                st["restore_tries"] = st.get("restore_tries", 0) + 1
+                if st["restore_tries"] >= 3:   # give up after three hourly tries
+                    st.pop("restore", None)
+                    st.pop("restore_tries", None)
+                return f"could not give the founder {founder} its rights back: {err}"
+            st.pop("restore", None)
+            st.pop("restore_tries", None)
+            return f"gave the founder {founder} its rights back"
+        return None
+
     def _member(self, client, cfg, st, page, slot, dry_run):
         if page["alliance"]:
-            return None
+            return self._founder_care(client, cfg, st, dry_run)
         wanted = {n.lower() for n in cfg.get("accept_from", [])}
         for inv in page["invites"]:
             if inv["alliance"].lower() not in wanted:
